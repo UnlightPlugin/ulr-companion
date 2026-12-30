@@ -321,6 +321,18 @@ export type {
 } from "./patch-asset-guard.js";
 
 export {
+  buildEditWheelPatchScript,
+  EDIT_WHEEL_GAP_MS,
+  EDIT_WHEEL_MAX_PAGES,
+  EDIT_WHEEL_SCRIPT_VERSION,
+  EDIT_WHEEL_STATUS_EXPRESSION,
+  EDIT_WHEEL_STEP,
+  EDIT_WHEEL_UNINSTALL_EXPRESSION,
+  parseEditWheelStatus,
+} from "./patch-edit-wheel.js";
+export type { EditWheelPatchOptions, EditWheelStatus } from "./patch-edit-wheel.js";
+
+export {
   buildInputRescuePatchScript,
   INPUT_RESCUE_BATTLE_SCENE,
   INPUT_RESCUE_SCRIPT_VERSION,

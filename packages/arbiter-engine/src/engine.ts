@@ -1209,6 +1209,18 @@ export class ArbiterEngine {
     }
   }
 
+  /** 牌組編輯的滾輪翻頁。**每次接上遊戲與遊戲重載後都會自己叫一次。** */
+  async #syncEditWheel(): Promise<void> {
+    const adapter = this.#adapter;
+    if (adapter === null) return;
+    try {
+      const status = await adapter.installEditWheel();
+      if (!status.installed) this.#log(`· 滾輪翻頁還沒裝上：${status.reason ?? "原因不明"}`);
+    } catch (err) {
+      this.#log(`✗ 滾輪翻頁注入失敗：${describe(err)}`);
+    }
+  }
+
   // ── 牌譜 ──────────────────────────────────────────────────────────────
 
   #kifu: KifuRecorder | null = null;
@@ -3572,6 +3584,8 @@ export class ArbiterEngine {
         // 官方請求逾時把畫面鎖死時自己解開（聽 unhandledrejection，不輪詢）。
         adapter.onInputRescue((r) => this.#onInputRescue(r));
         await this.#syncInputRescue();
+        // 牌組編輯的滾輪翻頁（輪詢等玩家進牌組編輯）。
+        await this.#syncEditWheel();
         // 牌譜錄製（包 MainA 的 init，等下一場；正在打的那場走輪詢、標成中途接上）。
         adapter.onKifu((r) => this.#onKifu(r));
         await this.#syncKifu();
@@ -3744,6 +3758,8 @@ export class ArbiterEngine {
           await adapter.uninstallAssetGuard();
           // 畫面解鎖：收監聽。
           await adapter.uninstallInputRescue();
+          // 滾輪翻頁：停輪詢、收監聽。
+          await adapter.uninstallEditWheel();
           // 牌譜：正在錄的那場先收尾送出，再還原 MainA 的 init／game_result。
           await adapter.uninstallKifu();
           // 記牌面板：拆監聽、收面板。
@@ -3842,6 +3858,8 @@ export class ArbiterEngine {
       await this.#syncAssetGuard();
       // ⚠ 畫面解鎖也是。症狀是「又開始點不動、只能重載」。
       await this.#syncInputRescue();
+      // ⚠ 滾輪翻頁也是。症狀是「重載之後牌組編輯滾滾輪沒反應」。
+      await this.#syncEditWheel();
       // ⚠ 牌譜錄製也是。症狀是「重載之後打的都沒有牌譜」，而且一行錯誤都沒有。
       await this.#syncKifu();
       // ⚠ 記牌面板也是。症狀是「重載之後記牌面板不見了」。

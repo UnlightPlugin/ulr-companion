@@ -114,6 +114,12 @@ import {
   isAssetRepairReport,
   parseAssetGuardStatus,
 } from "./patch-asset-guard.js";
+import type { EditWheelStatus } from "./patch-edit-wheel.js";
+import {
+  buildEditWheelPatchScript,
+  EDIT_WHEEL_UNINSTALL_EXPRESSION,
+  parseEditWheelStatus,
+} from "./patch-edit-wheel.js";
 import type { InputRescueReport, InputRescueStatus } from "./patch-input-rescue.js";
 import {
   buildInputRescuePatchScript,
@@ -1742,6 +1748,17 @@ export class CdpAdapter {
 
   async uninstallInputRescue(): Promise<string> {
     return await this.evaluate<string>(INPUT_RESCUE_UNINSTALL_EXPRESSION);
+  }
+
+  // ── 牌組編輯的滾輪翻頁 ──────────────────────────────────────────────────
+
+  /** 牌組編輯的卡片格線上滾滾輪翻頁。遊戲一重載就沒了，每次接上都要裝。 */
+  async installEditWheel(): Promise<EditWheelStatus> {
+    return parseEditWheelStatus(await this.evaluate<string>(buildEditWheelPatchScript()));
+  }
+
+  async uninstallEditWheel(): Promise<string> {
+    return await this.evaluate<string>(EDIT_WHEEL_UNINSTALL_EXPRESSION);
   }
 
   // ── 記牌面板 ────────────────────────────────────────────────────────────
