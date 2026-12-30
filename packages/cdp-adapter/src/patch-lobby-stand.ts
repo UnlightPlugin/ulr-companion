@@ -151,7 +151,7 @@ import {
 const FLAG = "__ulrLobbyStand";
 
 /** 腳本版本。**改動注入腳本裡任何一行就 +1**，修 bug 也算。先拆再裝。 */
-export const LOBBY_STAND_SCRIPT_VERSION = 11;
+export const LOBBY_STAND_SCRIPT_VERSION = 12;
 
 export const DEFAULT_LOBBY_STAND_POLL_MS = 250;
 
@@ -222,6 +222,11 @@ export type LobbyStandReport =
  *   （`sc.ranking_view[i].number`；refresh_ranking 每次換頁都整批重建）
  * - `textures`：貼圖鍵（排行榜底圖、頭像零件沒掛在場景屬性上）
  * - `types`：物件型別（TUTORIAL 右上的紅點是唯一的 Arc）
+ * - `texts`：Text 物件的字要對上的正規式（右上版本號是 `this.add.text(758, 2,
+ *   "008-000-184-g2c92c3b99-dirty")` 直接丟進場景、沒掛屬性；版本字串每次改版都換，
+ *   所以認格式）。**正規式裡不准寫反斜線**（注入腳本會吃掉一層），用 `[0-9]`。
+ *
+ * 2026-12-17 改版多了 `btn_rule`（RAID 下方的「利用規章」字，Text）與右上版本號。
  *
  * **順序就是比對順序**，先對到的組算數。
  * 底下 Name／Gem／Exp 那條的底圖不在 Lobby 場景裡，字搬走會跟底圖分家，所以不列。
@@ -238,6 +243,8 @@ export const LOBBY_UI_GROUPS = [
   { key: "option", names: ["btn_option"] },
   { key: "tutorial", names: ["btn_tutorial"], types: ["Arc"] },
   { key: "serial", names: ["btn_serial"] },
+  { key: "rule", names: ["btn_rule"] },
+  { key: "version", texts: ["^[0-9]{3}-[0-9]{3}-[0-9]+-g[0-9a-f]+"] },
   {
     key: "ranking",
     names: [
@@ -839,6 +846,9 @@ export function buildLobbyStandPatchScript(options: LobbyStandPatchOptions): str
       }
       if (g.textures && o.texture && g.textures.indexOf(o.texture.key) !== -1) return g.key;
       if (g.types && g.types.indexOf(o.type) !== -1) return g.key;
+      if (g.texts && o.type === "Text") for (j = 0; j < g.texts.length; j++) {
+        if (new RegExp(g.texts[j]).test(String(o.text))) return g.key;
+      }
     }
     return null;
   }

@@ -268,6 +268,7 @@ class LobbyScene extends FakeScene {
   stand_chara: FakeObject | null = null;
   btn_duel_base: FakeObject | null = null;
   btn_serial: FakeObject | null = null;
+  btn_rule: FakeObject | null = null;
   rank_bp_info: FakeObject[] = [];
   mask = { geometryMask: true };
   constructor() {
@@ -787,6 +788,31 @@ describe("大廳元件", () => {
     lobby.rank_bp_info = [fresh];
     lobby.frame();
     expect(fresh.x).toBe(274);
+  });
+
+  it("12-17 改版多的利用規章（btn_rule）與右上版本號（沒掛屬性，認字的格式）也能藏", async () => {
+    const g = makeGame();
+    g.lobby.create();
+    // 實機：this.add.text(758, 2, "008-000-184-g2c92c3b99-dirty").setOrigin(1, 0).setAlpha(.6)
+    const version = g.lobby.add.text(758, 2, "008-000-184-g2c92c3b99-dirty").setOrigin(1, 0);
+    version.setAlpha(0.6);
+    const rule = g.lobby.add.text(552, 192, "利用規章");
+    g.lobby.btn_rule = rule;
+    const other = g.lobby.add.text(60, 669, "Lv.148 1.6.3-g00"); // 名字那行不能被認成版本號
+    install(g.window, {
+      charas: ["cc063"],
+      ui: {
+        rule: { x: 0, y: 0, scale: 1, hidden: true },
+        version: { x: 0, y: 0, scale: 1, hidden: true },
+      },
+    });
+    await flush();
+    g.lobby.frame();
+    expect(rule.visible).toBe(false);
+    expect(version.visible).toBe(false);
+    expect(other.visible).toBe(true);
+    run(g.window, LOBBY_STAND_UNINSTALL_EXPRESSION);
+    expect([rule.visible, version.visible, version.alpha]).toEqual([true, true, 0.6]);
   });
 
   it("沒按 OK 就離開：草稿丟掉；拆掉：全部放回官方原樣", async () => {
