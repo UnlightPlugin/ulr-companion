@@ -6,7 +6,7 @@
  * 不碰網路、不碰遊戲本身的狀態（Phaser 照跑，只是被蓋住、點不到）。
  *
  * 操作：← → 上一步／下一步、PageUp／PageDown 跳回合、空白鍵播放、Esc 或右上 ✕ 關掉；
- * 點畫面左半邊／右半邊也是上一步／下一步。
+ * 點畫面左半邊／右半邊也是上一步／下一步。滑鼠移到角色、技能、狀態上顯示卡面與說明。
  *
  * ⚠ 戰鬥中不開（呼叫端擋）：蓋住畫面會害玩家錯過出牌。
  * ⚠⚠ **注入腳本裡的註解不能有反引號，反斜線要寫兩次。**
@@ -29,9 +29,8 @@ export function buildKifuOverlayScript(options: KifuOverlayOptions): string {
   var FLAG = ${JSON.stringify(FLAG)};
   try {
     if (window[FLAG] && typeof window[FLAG].close === "function") window[FLAG].close();
-    if (!window.KifuViewer) {
-      ${options.viewerSource}
-    }
+    // 每次都重新定義：插件更新後遊戲頁面沒重載，留著的是舊版的繪圖程式
+    ${options.viewerSource}
     var data = JSON.parse(${embedJson(options.data)});
     var K = window.game && window.game.scene && window.game.scene.keys;
     var m = K && K.MainA;
@@ -67,7 +66,8 @@ export function buildKifuOverlayScript(options: KifuOverlayOptions): string {
       try { var f = new FontFace(fam, "url(" + data.fonts[fam] + ")"); await f.load(); document.fonts.add(f); } catch (e) {}
     }
     var textures = await window.KifuViewer.loadTextures(data.textures, function (u) { return u; });
-    var v = window.KifuViewer.create(board, { replay: data.replay, textures: textures, tables: data.tables });
+    var v = window.KifuViewer.create(board, { replay: data.replay, textures: textures, tables: data.tables, resolution: 2 });
+    window.KifuViewer.bindHover(board, function () { return v; });
     var steps = data.replay.steps, cur = 0, timer = null;
     function go(i) {
       cur = Math.max(0, Math.min(i, steps.length - 1));

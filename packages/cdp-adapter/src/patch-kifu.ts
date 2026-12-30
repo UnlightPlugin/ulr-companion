@@ -937,10 +937,12 @@ export function buildKifuHashUrlsExpression(urls: readonly string[]): string {
 }
 
 /**
- * 遊戲從美術目錄載入的字型檔網址（2026-10-23：只有 BradleyGratis.otf —— 數字用的那套）。
+ * 數字用的字型檔 BradleyGratis.otf（49 KB）的網址。桌面版從 `ulfont://` 自訂協定載（讀它自己的
+ * 安裝檔、不碰網路，也不會出現在 performance 的清單裡 —— 2026-10-23～12-30 只看清單，一份都沒存到）；
+ * 從美術目錄載的版本看清單。
  *
- * 中文字的 font_light／font_heavy… 是思源宋體 `.ttc`（每個幾十 MB、從 `ulfont://` 自訂協定載，
- * 跟遊戲版本無關），不存；重播用系統的思源／Noto 宋體。
+ * 中文字的 font_light／bold／heavy 是思源宋體 `.ttc`（每個二十幾 MB、跟遊戲版本無關），不存；
+ * 播放時托盤直接讀遊戲安裝檔（apps/tray/src/game-fonts.ts）。
  */
 export const KIFU_FONT_FILES_EXPRESSION = `(function () {
   try {
@@ -952,6 +954,7 @@ export const KIFU_FONT_FILES_EXPRESSION = `(function () {
       var m = /\\/([^\\/?#]+)\\.(otf|ttf|woff2?)(?:[?#]|$)/.exec(u);
       if (m && out.indexOf(u) < 0) out.push(u);
     }
+    if (out.length === 0 && /Electron\\//.test(navigator.userAgent)) out.push("ulfont://app/fonts/BradleyGratis.otf");
     return JSON.stringify(out);
   } catch (e) { return "[]"; }
 })()`;

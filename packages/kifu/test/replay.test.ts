@@ -99,6 +99,28 @@ function opening(): KifuEvent[] {
 }
 
 describe("逐步盤面", () => {
+  it("技能亮起：緊跟在出牌後面的算那一步的；隔很久才來的從下一步起算", () => {
+    const right = (ms: number, name: string, ...args: unknown[]): KifuEvent => [
+      (clock += ms),
+      "in",
+      name,
+      args,
+    ];
+    const r = buildReplay(META, [
+      ...opening(),
+      e("card_submit_player", 0, true, true, false),
+      right(2, "skillbase", ["cc011_sk01_ex,attack"]),
+      right(2, "passivebase", [20, 36], "A"),
+      right(900, "skillbase", []),
+      right(1, "card_rotate_player", 1, true, true),
+    ]);
+    const [play, rotate] = r.steps.slice(-2);
+    expect(play!.state.litSkills).toEqual(["cc011_sk01_ex,attack"]);
+    expect(play!.state.litPassives).toEqual({ A: [20, 36], B: [] });
+    expect(rotate!.state.litSkills).toEqual([]);
+    expect(rotate!.state.litPassives.A).toEqual([20, 36]);
+  });
+
   it("出牌、轉牌、翻開、棄牌都對同一格；對手蓋牌分得出來源", () => {
     const evs = [
       ...opening(),
@@ -216,6 +238,63 @@ describe("逐步盤面", () => {
       ["AttackPhaseA", 1],
       ["DefensePhaseA", 2],
     ]);
+  });
+
+  it("倒數：每次輪到人從 30 秒重來，暫停與停止時不走；後手回應時換邊", () => {
+    const at = (ms: number, name: string, ...args: unknown[]): KifuEvent => [
+      (clock += ms),
+      "in",
+      name,
+      args,
+    ];
+    const r = buildReplay(META, [
+      ...opening(),
+      at(100, "phase_start", "AttackPhaseA", null),
+      at(4_000, "timerPause"),
+      at(9_000, "timerResume"),
+      at(1_000, "card_submit_player", 0, true, true, false),
+      at(500, "timer_stop"),
+      at(700, "card_rotate_player", 1, true, true),
+      at(300, "phase_defense_start"),
+      at(2_000, "card_submit_opponent", 0, true, false),
+      at(100, "phase_start", "ChangePhaseA", null),
+    ]);
+    const left = (k: number) => {
+      const { timer, t } = r.steps.at(k)!.state;
+      return timer && (timer.on ? timer.left - (t - timer.at) : timer.left);
+    };
+    expect(left(-5)).toBe(30_000);
+    expect(left(-4)).toBe(25_000);
+    expect(left(-3)).toBe(24_500);
+    expect(r.steps.at(-3)!.state.answering).toBe(false);
+    expect(left(-2)).toBe(28_000);
+    expect(r.steps.at(-2)!.state.answering).toBe(true);
+    expect(left(-1)).toBeNull();
+    expect(r.steps.at(-1)!.state.answering).toBe(false);
+  });
+
+  it("對手換上場的角色就算亮相（伺服器的 known 整場不變），下場後也還看得到", () => {
+    const team = (main: number) =>
+      [0, 1, 2].map((k) => ({ chara: `cc00${k + 1}`, main: k === main, known: k === 0 }));
+    const r = buildReplay(META, [
+      e("chara_A", ...team(0)),
+      ...opening(),
+      e("chara_A", ...team(1)),
+      e("phase_start", "DefensePhaseA", null),
+      e("chara_A", ...team(0)),
+      e("phase_start", "DrawPhaseA", null),
+    ]);
+    const known = (k: number) => r.steps.at(k)!.state.sides.A.charas.map((c) => c.known);
+    expect(known(-3)).toEqual([true, false, false]);
+    expect(known(-2)).toEqual([true, true, false]);
+    expect(known(-1)).toEqual([true, true, false]);
+  });
+
+  it("渦的怪沒有移動方向（null）：寫「不動」", () => {
+    const r = buildReplay(META, [...opening(), e("move_power", 0, 0, "change", null)]);
+    const move = r.steps.at(-1)!;
+    expect(move.state.sides.A.moveDir).toBeNull();
+    expect(move.text).toBe("移動：我方 換角（0）、對手 不動（0）");
   });
 
   it("牌面文字", () => {

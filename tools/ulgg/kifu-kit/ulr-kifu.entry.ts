@@ -9,7 +9,7 @@ import {
 } from "../../../packages/kifu/src/format.js";
 import { mergePerspectives } from "../../../packages/kifu/src/merge.js";
 import { buildReplay } from "../../../packages/kifu/src/replay.js";
-import { localizeSteps, VIEWER_TABLES } from "../../../packages/kifu/src/viewer-data.js";
+import { localizeSteps, VIEWER_TABLES } from "../../../packages/kifu/src/viewer-tables.js";
 
 /** 上傳內容最後一行：這場用到的美術與資料表（見 upload-form.mjs 的 artLine）。 */
 interface ArtLine {

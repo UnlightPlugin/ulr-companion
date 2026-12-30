@@ -60,7 +60,8 @@ export { countDeck, hasPublicDeck, hiddenDeckCards, SUIT_ORDER } from "./counter
 export type { DeckCount, SuitCount } from "./counter.js";
 export { PUBLIC_DECKS } from "./public-decks.js";
 export type { PublicCard, PublicDeck } from "./public-decks.js";
-export { buildViewerData, localizeSteps, VIEWER_TABLES } from "./viewer-data.js";
+export { buildViewerData } from "./viewer-data.js";
+export { localizeSteps, VIEWER_TABLES } from "./viewer-tables.js";
 export type { KifuViewerData, KifuViewerTexture } from "./viewer-data.js";
 export { mergePerspectives } from "./merge.js";
 export type { MergeResult, PeekSlot } from "./merge.js";

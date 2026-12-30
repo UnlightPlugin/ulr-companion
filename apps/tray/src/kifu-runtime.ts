@@ -34,6 +34,7 @@ import {
   type KifuViewerData,
 } from "@ulr/kifu";
 import type { CardCountOpponent } from "@ulr/cdp-adapter";
+import { gameFontFiles } from "./game-fonts.js";
 import { summarize, type KifuListItem } from "./kifu-summary.js";
 import type { TrayContext } from "./tray-context.js";
 
@@ -145,10 +146,14 @@ function summaryOf(s: KifuFileStore, file: string): KifuListItem | null {
 /** 一份牌譜的播放資料。圖與字型給 file:// 網址。 */
 export function openKifuData(file: string): KifuViewerData {
   const s = kifuStore();
-  return buildViewerData(s, file, (sha) => {
+  const data = buildViewerData(s, file, (sha) => {
     const p = s.blobPath(sha);
     return p === null ? null : pathToFileURL(p).href;
   });
+  // 字型讀這台電腦上的遊戲安裝檔；沒裝桌面版就只有牌譜存到的那個，其餘用替代字
+  for (const [family, path] of Object.entries(gameFontFiles()))
+    data.fonts[family] = pathToFileURL(path).href;
+  return data;
 }
 
 // ── 播放器視窗 ───────────────────────────────────────────────────────────

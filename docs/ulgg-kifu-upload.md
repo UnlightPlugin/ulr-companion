@@ -147,6 +147,7 @@ const data = await UlrKifu.open(text, "/kifu-pack", otherText);
 const textures = await KifuViewer.loadTextures(data.textures, (url) => url);
 const viewer = KifuViewer.create(canvas, { replay: data.replay, textures, tables: data.tables });
 viewer.show(0); // 第幾步；全部步驟在 data.replay.steps，每步有 text 可以列成清單
+KifuViewer.bindHover(canvas, () => viewer); // 滑鼠移到角色、技能、狀態上顯示卡面與說明（可不接）
 ```
 
 - `text`：解開後的 JSONL。提供 `GET /api/kifu.php?id=…`，加上 `Content-Encoding: gzip` 直接送原檔，

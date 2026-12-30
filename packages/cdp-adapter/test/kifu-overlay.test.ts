@@ -22,7 +22,8 @@ async function run(
 }
 
 const script = buildKifuOverlayScript({
-  viewerSource: "window.KifuViewer = { create: function () {}, loadTextures: function () {} };",
+  viewerSource:
+    "window.KifuViewer = { create: function () {}, loadTextures: function () {}, bindHover: function () {} };",
   data: { replay: { steps: [] }, textures: {}, tables: {}, fonts: {} },
 });
 
@@ -43,6 +44,12 @@ describe("遊戲裡的復盤畫面", () => {
       },
     };
     expect(await run(script, window, { querySelector: () => null })).toBe("no-canvas");
+  });
+
+  it("插件更新後頁面沒重載：換掉留在頁面上的舊版繪圖程式", async () => {
+    const window: Record<string, unknown> = { KifuViewer: { old: true } };
+    await run(script, window, { querySelector: () => null });
+    expect(window.KifuViewer).toHaveProperty("bindHover");
   });
 
   it("沒開著時關掉回 not-open", async () => {

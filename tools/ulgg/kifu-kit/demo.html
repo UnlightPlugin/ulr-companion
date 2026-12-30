@@ -38,6 +38,7 @@
         const textures = await KifuViewer.loadTextures(data.textures, (u) => u);
         const { replay, tables } = data;
         const viewer = KifuViewer.create($("board"), { replay, textures, tables });
+        KifuViewer.bindHover($("board"), () => viewer);
         const steps = replay.steps;
         $("seek").max = steps.length - 1;
         const go = (i) => {

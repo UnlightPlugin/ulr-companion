@@ -29,26 +29,38 @@
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${d.complete ? "" : "＋"}`;
   }
   const steps = () => (data ? data.replay.steps : []);
+  window.KifuViewer.bindHover($("board"), () => viewer);
+
+  /**
+   * 遊戲的字型（BradleyGratis、思源宋體三種粗細，一個二十幾 MB）。不擋著畫面等：先用替代字畫，
+   * 載好一個就重畫一次。載過的換牌譜時不再載；載不到就一直用替代字。
+   */
+  const fonts = new Set();
+  function loadFonts(list) {
+    for (const [family, url] of Object.entries(list)) {
+      if (fonts.has(family)) continue;
+      fonts.add(family);
+      new FontFace(family, `url("${url}")`).load().then(
+        (f) => {
+          document.fonts.add(f);
+          if (viewer) viewer.show(cur);
+        },
+        () => fonts.delete(family),
+      );
+    }
+  }
 
   async function load(file) {
     stop();
     $("kTitle").textContent = "讀取中…";
     data = await window.ulr.kifu.data(file);
-    // 字型（BradleyGratis：卡片與傷害數字）
-    for (const [family, url] of Object.entries(data.fonts || {})) {
-      try {
-        const f = new FontFace(family, `url("${url}")`);
-        await f.load();
-        document.fonts.add(f);
-      } catch {
-        /* 字型載不到就用替代字 */
-      }
-    }
+    loadFonts(data.fonts || {});
     const textures = await window.KifuViewer.loadTextures(data.textures, (u) => u);
     viewer = window.KifuViewer.create($("board"), {
       replay: data.replay,
       textures,
       tables: data.tables,
+      resolution: 2,
     });
     const m = data.replay.meta;
     const pov = data.replay.pov;

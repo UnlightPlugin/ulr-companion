@@ -75,6 +75,7 @@ export interface CharaState {
   atk?: number;
   def?: number;
   level?: number;
+  /** 亮相了沒：一開始就看得到的，加上之後上過場的 */
   known?: boolean;
   state?: { type?: string; turn?: number; [k: string]: unknown }[];
   skill?: number[];
@@ -108,6 +109,10 @@ export interface ReplayState {
   phase: string | null;
   /** 攻擊／防禦是這回合的第幾個戰鬥階段（1 或 2；官方階段列 a1/d1 與 a2/d2 的分別） */
   battleRound: number | null;
+  /** 攻擊／防禦階段輪到後手那邊了（官方 phase_defense_start：換臉、重新倒數） */
+  answering: boolean;
+  /** 出牌倒數：`at` 那一刻剩 `left` 毫秒，`on` 才在走。沒有倒數的階段是 null */
+  timer: { left: number; at: number; on: boolean } | null;
   distance: number | null;
   initiative: Seat | null;
   deckLeft: number;
@@ -116,6 +121,10 @@ export interface ReplayState {
   /** 洗了幾次牌 */
   shuffles: number;
   sides: Record<Seat, SideState>;
+  /** 我方條件湊齊、亮起來的技能（`cc011_sk01_ex,attack` 這種；對手的伺服器不送） */
+  litSkills: string[];
+  /** 雙方發動中的被動技能 id */
+  litPassives: Record<Seat, number[]>;
   dice: DiceRoll | null;
   /** 最近一次攻擊結算：攻擊方與攻擊力（0＝攻擊取消） */
   atkValue: { side: Seat; value: number } | null;
@@ -234,6 +243,8 @@ const DIR_NAMES: Record<string, string> = {
   stay: "待機",
   change: "換角",
 };
+/** 沒選方向的（渦的怪不移動）伺服器送 null */
+const dirName = (d: string | null) => (d === null ? "不動" : (DIR_NAMES[d] ?? d));
 const DIST_NAMES = ["近距離", "中距離", "遠距離"];
 const RULE_NAMES: Record<string, string> = {
   duel: "對戰",
@@ -288,12 +299,16 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     turn: meta.attachTurn ?? 1,
     phase: null,
     battleRound: null,
+    answering: false,
+    timer: null,
     distance: null,
     initiative: null,
     deckLeft: 0,
     seenIndex: [],
     shuffles: 0,
     sides: { A: emptySide(), B: emptySide() },
+    litSkills: [],
+    litPassives: { A: [], B: [] },
     dice: null,
     atkValue: null,
     result: null,
@@ -303,6 +318,8 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
   const seen = new Set<number>();
   const observed: KifuCard[] = [];
   let opened = false;
+  /** 上過場的角色（索引）。伺服器的 `known` 整場不變，官方是換上場時才翻開 */
+  const fielded: Record<Seat, Set<number>> = { A: new Set(), B: new Set() };
 
   const me = () => st.sides[pov];
   const them = () => st.sides[opp];
@@ -353,7 +370,12 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
       case "chara_A":
       case "chara_B": {
         const s = name === "chara_A" ? "A" : "B";
-        st.sides[s].charas = a.map((c) => (asCard(c) ?? {}) as CharaState);
+        st.sides[s].charas = a.map((x, k) => {
+          const c = { ...asCard(x) } as CharaState;
+          if (c.main === true) fielded[s].add(k);
+          if (fielded[s].has(k)) c.known = true;
+          return c;
+        });
         return; // 每個階段都推一次，不當成一步（變化另外由傷害／狀態事件說）
       }
       case "add_actioncards": {
@@ -489,6 +511,7 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
         // 官方不為移動階段送 phase_start：DrawPhaseA.phase_end() 自己切過去（949.js）
         st.phase = "MovePhaseA";
         st.battleRound = null;
+        startTimer();
         st.dice = null;
         st.atkValue = null;
         for (const s of [me(), them()]) {
@@ -505,6 +528,9 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
         if (st.phase === "AttackPhaseA" || st.phase === "DefensePhaseA")
           st.battleRound = prev === "AttackPhaseA" || prev === "DefensePhaseA" ? 2 : 1;
         else st.battleRound = null;
+        st.answering = false;
+        if (st.battleRound !== null || st.phase === "MovePhaseA") startTimer();
+        else st.timer = null;
         if (st.phase === "MovePhaseA" || st.phase === "DrawPhaseA") {
           for (const s of [me(), them()]) {
             s.moveDir = null;
@@ -531,7 +557,7 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
           i,
           "move",
           null,
-          `移動：我方 ${DIR_NAMES[me().moveDir ?? ""] ?? me().moveDir}（${me().movePower}）、對手 ${DIR_NAMES[them().moveDir ?? ""] ?? them().moveDir}（${them().movePower}）`,
+          `移動：我方 ${dirName(me().moveDir)}（${me().movePower}）、對手 ${dirName(them().moveDir)}（${them().movePower}）`,
         );
         return;
       case "initiative":
@@ -682,9 +708,34 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     } else if (name === "defense_value") {
       if (atk) them().defense = num(a[0]);
       else if (def) me().defense = num(a[0]);
+    } else if (name === "phase_defense_start") {
+      st.answering = true;
+      startTimer();
+    } else if (name === "timerPause" || name === "timer_stop") {
+      if (st.timer?.on === true)
+        st.timer = { left: st.timer.left - (st.t - st.timer.at), at: st.t, on: false };
+    } else if (name === "timerResume") {
+      if (st.timer !== null) st.timer = { ...st.timer, at: st.t, on: true };
     } else if (name === "turn_refresh") {
       st.turn = num(a[0], st.turn);
+    } else if (name === "skillbase") {
+      st.litSkills = (Array.isArray(a[0]) ? a[0] : []).map(String);
+      relight();
+    } else if (name === "passivebase" && (a[1] === "A" || a[1] === "B")) {
+      st.litPassives[a[1]] = (Array.isArray(a[0]) ? a[0] : []).map((x) => num(x));
+      relight();
     }
+  }
+  /** 官方每次輪到人都從 30 秒倒數 */
+  function startTimer(): void {
+    st.timer = { left: 30_000, at: st.t, on: true };
+  }
+  /** 伺服器先推「出牌」、1～3 毫秒後才推技能亮不亮 —— 補回剛才那一步，不然會晚一步才亮 */
+  function relight(): void {
+    const last = steps.at(-1);
+    if (last === undefined || st.t - t0 - last.ms > 50) return;
+    last.state.litSkills = [...st.litSkills];
+    last.state.litPassives = structuredClone(st.litPassives);
   }
 
   return { pov, opp, meta, steps, unknown: [...unknown].sort(), observed };
