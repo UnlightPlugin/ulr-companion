@@ -62,12 +62,47 @@ class FakeSocket {
 
 interface FakeText {
   text: string;
+  color?: string;
+  y: number;
   setText(t: string): FakeText;
 }
 function fakeObj(): Record<string, unknown> {
   const o: Record<string, unknown> = { scene: {} };
-  for (const m of ["setStroke", "setOrigin", "setScale", "setDepth"]) o[m] = () => o;
+  for (const m of ["setStroke", "setOrigin", "setScale", "setDepth", "setAngle", "setResolution"])
+    o[m] = () => o;
+  o.setColor = (c: string) => ((o.color = c), o);
+  o.setY = (y: number) => ((o.y = y), o);
   return o;
+}
+interface FakeContainer {
+  visible: boolean;
+  scene: unknown;
+  destroyed: boolean;
+  depth: number;
+  alpha: number;
+  x: number;
+  y: number;
+  children: unknown[];
+  [k: string]: unknown;
+}
+/** 官方對手手牌（Lz，card_type "back"）的假貨：card_image 收 pointerover／pointerout */
+function fakeBack(x: number) {
+  const ls: Record<string, ((...a: unknown[]) => void)[]> = {};
+  return {
+    card_type: "back",
+    x,
+    y: -10,
+    depth: 0,
+    alpha: 1,
+    visible: true,
+    scene: {},
+    card_image: {
+      on: (ev: string, fn: () => void) => (ls[ev] ??= []).push(fn),
+      off: (ev: string, fn: () => void) => (ls[ev] = (ls[ev] ?? []).filter((f) => f !== fn)),
+      emit: (ev: string) => (ls[ev] ?? []).forEach((f) => f()),
+      count: (ev: string) => (ls[ev] ?? []).length,
+    },
+  };
 }
 
 class MainA {
@@ -77,30 +112,68 @@ class MainA {
   is_complete = false;
   sys = { settings: { status: 8 } };
   texts: FakeText[] = [];
-  root: { visible: boolean; scene: unknown; destroyed: boolean } | null = null;
-  textures = { exists: () => false, get: () => ({ has: () => false }) };
+  containers: FakeContainer[] = [];
+  zone: { fire: () => void } | null = null;
+  opponent_card: (ReturnType<typeof fakeBack> | null)[] = [];
+  handlers: Record<string, (() => void)[]> = {};
+  events = {
+    on: (ev: string, fn: () => void) => (this.handlers[ev] ??= []).push(fn),
+    off: (ev: string, fn: () => void) =>
+      (this.handlers[ev] = (this.handlers[ev] ?? []).filter((f) => f !== fn)),
+  };
+  /** 面板本體（depth 9 那個 container） */
+  get root(): FakeContainer | null {
+    return this.containers.find((c) => c.depth === 9) ?? null;
+  }
+  hasActionCards = false;
+  textures = {
+    exists: (k: string) => this.hasActionCards && k === "ActionCardImages",
+    get: () => ({ has: () => false }),
+  };
   add = {
-    container: () => {
-      const r: { visible: boolean; scene: unknown; destroyed: boolean; [k: string]: unknown } = {
+    container: (x = 0, y = 0) => {
+      const r: FakeContainer = {
         visible: true,
         scene: {},
         destroyed: false,
-        add: () => r,
-        setDepth: () => r,
-        setVisible: (v: boolean) => ((r.visible = v), r),
-        destroy: () => ((r.destroyed = true), (r.scene = undefined)),
+        depth: 0,
+        alpha: 1,
+        x,
+        y,
+        children: [],
       };
-      this.root = r;
+      r.add = (c: unknown) => (r.children.push(...(Array.isArray(c) ? c : [c])), r);
+      r.setDepth = (d: number) => ((r.depth = d), r);
+      r.setVisible = (v: boolean) => ((r.visible = v), r);
+      r.setAlpha = (a: number) => ((r.alpha = a), r);
+      r.setScale = () => r;
+      r.setPosition = (px: number, py: number) => ((r.x = px), (r.y = py), r);
+      r.destroy = () => ((r.destroyed = true), (r.scene = undefined));
+      this.containers.push(r);
       return r;
     },
-    text: () => {
+    text: (_x: number, y: number, s: string) => {
       const t = fakeObj() as unknown as FakeText;
-      t.text = "";
-      t.setText = (s: string) => ((t.text = s), t);
+      t.text = s;
+      t.y = y;
+      t.setText = (v: string) => ((t.text = v), t);
       this.texts.push(t);
       return t;
     },
     image: () => fakeObj(),
+    zone: () => {
+      const z: Record<string, unknown> = { input: { hitArea: { setTo: () => undefined } } };
+      let up: (() => void) | null = null;
+      z.setOrigin = () => z;
+      z.setSize = () => z;
+      z.setInteractive = () => z;
+      z.on = (ev: string, fn: () => void) => {
+        if (ev === "pointerup") up = fn;
+        return z;
+      };
+      this.zone = { fire: () => up?.() };
+      return z;
+    },
   };
 }
 const proto = {
@@ -263,5 +336,141 @@ describe("記牌面板", () => {
     expect(m.socket!.any).toHaveLength(0);
     expect(Object.getPrototypeOf(m).init).toBe(proto.init);
     expect(m.root?.destroyed).toBe(true);
+  });
+
+  it("搶牌方向：cardRob_<我的座位> 是我搶到（帶牌面、算看過）", () => {
+    const { m, run, start } = setup();
+    start();
+    const s = m.socket!;
+    s.push("add_actioncards", 4);
+    s.push("drawPhase", [card(0)], 2);
+    // 我（A）搶到對手第 1 張：牌面是 2 號 → 看過
+    s.push("cardRob_A", [{ cardindex: 1, card: card(2) }]);
+    vi.advanceTimersByTime(300);
+    expect(parseCardCountStatus(run(CARD_COUNT_STATUS_EXPRESSION)).unseen).toBe(2);
+  });
+
+  describe("對手手牌", () => {
+    /** 對手手上 n 張官方牌背，跟著記牌的對手格子一起長 */
+    function backs(m: MainA, n: number) {
+      for (let i = 0; i < n; i++) m.opponent_card.push(fakeBack(730 - 15 * m.opponent_card.length));
+    }
+    const chips = (m: MainA) =>
+      m.containers.filter((c) => !c.destroyed && c.depth > 0 && c.depth < 1);
+
+    it("我的牌被搶走：對手那張標上兩半的數字，滑鼠移上去顯示整張", () => {
+      const { m, start } = setup();
+      start();
+      const s = m.socket!;
+      s.push("add_actioncards", 4);
+      s.push("drawPhase", [card(0), card(1)], 2);
+      backs(m, 2);
+      // 對手（B）搶走我第 1 張（防2/移1）
+      s.push("cardRob_B", [{ cardindex: 1 }]);
+      backs(m, 1);
+      vi.advanceTimersByTime(300);
+      const cs = chips(m);
+      expect(cs).toHaveLength(1);
+      const [t1, t2] = cs[0]!.children as FakeText[];
+      expect([t1!.text, t2!.text]).toEqual(["2", "1"]);
+      expect(t1!.color).not.toBe(t2!.color); // 種類色不同
+      expect(cs[0]!.x).toBe(700); // 跟著第 3 張牌背
+      // 滑鼠移上去：底下多一張整張的牌；移開就收掉
+      const back = m.opponent_card[2]!;
+      const before = m.containers.length;
+      back.card_image.emit("pointerover");
+      expect(m.containers.length).toBe(before + 1);
+      back.card_image.emit("pointerout");
+      expect(m.containers.at(-1)!.destroyed).toBe(true);
+    });
+
+    it("收掠者：對手棄掉翻開過的牌、再收回同樣張數 → 照棄牌順序標上", () => {
+      const { m, start } = setup();
+      start();
+      const s = m.socket!;
+      s.push("add_actioncards", 4);
+      s.push("drawPhase", [card(0)], 3);
+      backs(m, 3);
+      // 對手出 0、2 號格，翻開是 1 號、2 號牌
+      s.push("cardOpen_B", [
+        { cardindex: 0, card: card(1) },
+        { cardindex: 2, card: card(2) },
+      ]);
+      s.push("goToBochi", [], [0, 2]);
+      m.opponent_card[0] = null;
+      m.opponent_card[2] = null;
+      s.push("card_back_opponent", 2);
+      backs(m, 2);
+      vi.advanceTimersByTime(300);
+      const texts = chips(m).map((c) => (c.children as FakeText[]).map((t) => t.text).join("/"));
+      expect(texts).toEqual(["2/1", "3/1"]);
+    });
+
+    it("沒有剛棄掉的牌就收回（別的效果）：不標", () => {
+      const { m, start } = setup();
+      start();
+      const s = m.socket!;
+      s.push("add_actioncards", 4);
+      s.push("drawPhase", [card(0)], 1);
+      backs(m, 1);
+      s.push("cardOpen_B", [{ cardindex: 0, card: card(1) }]);
+      s.push("goToBochi", [], [0]);
+      m.opponent_card[0] = null;
+      s.push("endMovePhase", "change");
+      s.push("card_back_opponent", 1);
+      backs(m, 1);
+      vi.advanceTimersByTime(300);
+      expect(chips(m)).toHaveLength(0);
+    });
+
+    it("跟官方的對手手牌對不上（張數不同）：整排不畫", () => {
+      const { m, start } = setup();
+      start();
+      const s = m.socket!;
+      s.push("add_actioncards", 4);
+      s.push("drawPhase", [card(0)], 1);
+      backs(m, 1);
+      s.push("cardRob_B", [{ cardindex: 0 }]);
+      // 官方還沒把搶過去的那張 push 進來
+      vi.advanceTimersByTime(300);
+      expect(chips(m)).toHaveLength(0);
+      backs(m, 1);
+      vi.advanceTimersByTime(300);
+      expect(chips(m)).toHaveLength(1);
+    });
+  });
+
+  it("點面板切換整張牌：每一種一格「剩/總」，抽完的變暗；記在 localStorage", () => {
+    const store: Record<string, string> = {};
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => (store[k] = v),
+    });
+    try {
+      const { m, start } = setup();
+      m.hasActionCards = true;
+      start();
+      const s = m.socket!;
+      s.push("add_actioncards", 4);
+      s.push("drawPhase", [card(0)], 0);
+      vi.advanceTimersByTime(300);
+      expect(m.texts[1]!.text).not.toBe("");
+      m.zone!.fire();
+      expect(store.ulrCardCountMode).toBe("full");
+      // 五種那幾行清空；4 種牌各一格
+      expect(m.texts[1]!.text).toBe("");
+      const counts = m.texts.filter((t) => /^\d+\/\d+$/.test(t.text)).map((t) => t.text);
+      expect(counts).toEqual(["0/1", "1/1", "1/1", "1/1"]);
+      const dim = m.containers.filter((c) => c.alpha === 0.3);
+      expect(dim).toHaveLength(1); // 劍1/槍1 抽到了
+      // 骰率那幾行挪到格子底下
+      expect(m.texts[6]!.y).toBe(22 + 50 + 6);
+      // 再點一次回去
+      m.zone!.fire();
+      expect(store.ulrCardCountMode).toBe("suits");
+      expect(m.texts[1]!.text).not.toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

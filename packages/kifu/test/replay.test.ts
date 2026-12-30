@@ -165,19 +165,22 @@ describe("逐步盤面", () => {
     expect(r.steps.map((s) => s.text)).toContain("我方受到直接 2 傷害（7/9）");
   });
 
-  it("搶牌：我的牌被搶（對手多一張蓋牌）、我搶到對手的牌（亮出來）", () => {
+  it("搶牌：cardRob_<我的座位> 是我搶到對手的牌（帶牌面）、cardRob_<對手座位> 是我的牌被搶", () => {
     const evs = [
       ...opening(),
-      e("cardRob_B", [{ cardindex: 0 }]),
-      e("cardRob_A", [{ cardindex: 1, card: ac(12) }]),
+      // META 的視角是 B
+      e("cardRob_B", [{ cardindex: 1, card: ac(12) }]),
+      e("cardRob_A", [{ cardindex: 0 }]),
     ];
     const r = buildReplay(META, evs);
     const last = r.steps.at(-1)!.state;
-    expect(last.sides.B.cards[0]).toBeNull();
-    expect(last.sides.B.cards.at(-1)).toMatchObject({ src: "rob", card: { index: 12 } });
     expect(last.sides.A.cards[1]).toBeNull();
-    expect(last.sides.A.cards.at(-1)).toMatchObject({ src: "rob", card: null });
+    expect(last.sides.B.cards[0]).toBeNull();
+    // 我搶到的那張亮出來、算看過
+    expect(last.sides.B.cards.at(-1)).toMatchObject({ src: "rob", card: { index: 12 } });
     expect(last.seenIndex).toContain(12);
+    // 被搶走的是我那張（開場抽到的 46），對手手上那格牌面已知
+    expect(last.sides.A.cards.at(-1)).toMatchObject({ src: "rob", card: { index: 46 } });
   });
 
   it("洗牌：看過的清空，只剩手上看得到的", () => {

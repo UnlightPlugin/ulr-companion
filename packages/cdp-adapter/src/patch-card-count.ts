@@ -34,7 +34,7 @@ import { embedJson } from "./embed.js";
 const FLAG = "__ulrCardCount";
 
 /** 腳本版本。**改動注入腳本裡任何一行就 +1**。 */
-export const CARD_COUNT_SCRIPT_VERSION = 2;
+export const CARD_COUNT_SCRIPT_VERSION = 3;
 
 /** 一張公牌：`[上半種類, 數字, 下半種類, 數字]`（同 @ulr/kifu 的 PublicCard）。 */
 export type CardCountCard = readonly [string, number, string, number];
@@ -82,6 +82,8 @@ export interface CardCountStatus {
   stage: string | null;
   unseen: number | null;
   reason: string | null;
+  /** 面板顯示方式：五種統計／整張牌（玩家點面板切換，記在頁面的 localStorage） */
+  mode: "suits" | "full";
 }
 
 export function buildCardCountPatchScript(options: CardCountPatchOptions): string {
@@ -112,12 +114,15 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
     return null;
   }
 
-  /** 一場的記牌狀態 */
+  /** 一場的記牌狀態。theirs 每格 { card, deck }：card 不是 null＝那張牌面看過（翻開、收回、被搶走的我的牌） */
   function newMatch(stage, partial) {
     return { stage: stage, deck: CFG.decks[stage] || null, partial: partial, opened: false, bad: null,
-      seen: {}, deckLeft: 0, mine: [], theirs: [],
+      seen: {}, deckLeft: 0, mine: [], theirs: [], lastBochi: null,
       atk: null, def: null, hp: { A: null, B: null }, max: { A: null, B: null }, opp: null };
   }
+  // 這些事件之後，上一次對手棄掉的牌就不會再被 card_back_opponent 收回（見 apply 的 goToBochi）
+  var BOCHI_RESET = { add_actioncards: 1, drawPhase: 1, cardDraw: 1, eventCard: 1, card_back_player: 1,
+    phase_start: 1, endPhase: 1, endMovePhase: 1, endDrawPhase: 1, phase_defense_start: 1, turn_end: 1 };
   function see(M, c) {
     if (!c || c.type !== "ac" || typeof c.index !== "number") return;
     M.seen[c.index] = 1;
@@ -134,6 +139,7 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
   /** 伺服器一則事件 → 狀態（語意見 @ulr/kifu replay.ts） */
   function apply(M, side, name, a) {
     var opp = side === "A" ? "B" : "A";
+    if (BOCHI_RESET[name]) M.lastBochi = null;
     switch (name) {
       case "add_actioncards":
         if (M.opened || M.deckLeft > 0) {
@@ -158,8 +164,21 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
         return true;
       }
       case "card_back_player": arr(a[0]).forEach(function (c) { M.mine.push({ card: c, deck: false }); }); return true;
-      case "card_back_opponent": for (var b2 = 0; b2 < (a[0] || 0); b2++) M.theirs.push({ card: null, deck: false }); return true;
-      case "goToBochi": arr(a[0]).forEach(function (i) { clear(M.mine, i); }); arr(a[1]).forEach(function (i) { clear(M.theirs, i); }); return true;
+      // 收回（沃蘭德的收掠者：這個階段用過的牌全部收回）只給張數。實測 137 次（自己這邊有牌面可對）：
+      // 收回的牌＝剛棄掉的那幾格、照棄牌的順序，有時後面多帶別處來的牌。所以前面幾張用棄掉的牌面補上
+      case "card_back_opponent": {
+        var nb = typeof a[0] === "number" ? a[0] : 0, back = M.lastBochi || [];
+        for (var b2 = 0; b2 < nb; b2++) M.theirs.push({ card: b2 < back.length ? back[b2] : null, deck: false });
+        M.lastBochi = null;
+        return true;
+      }
+      case "goToBochi": {
+        arr(a[0]).forEach(function (i) { clear(M.mine, i); });
+        var gone = [];
+        arr(a[1]).forEach(function (i) { var s = M.theirs[i]; gone.push(s && s.card ? s.card : null); clear(M.theirs, i); });
+        M.lastBochi = gone;
+        return true;
+      }
       case "card_remove_player": arr(a[0]).forEach(function (i) { clear(M.mine, i); }); return true;
       case "card_remove_opponent": arr(a[0]).forEach(function (i) { clear(M.theirs, i); }); return true;
       case "card_break_player": arr(a[0]).forEach(function (o) { clear(M.mine, o && o.cardindex); }); return true;
@@ -189,25 +208,52 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
       arr(a[0]).forEach(function (o) { if (!o) return; var s = M.theirs[o.cardindex]; if (s) s.card = o.card; see(M, o.card); });
       return true;
     }
+    // cardRob 的方向照官方 handler 與實際牌譜（2026-11-22）：自己座位＝我搶到對手的牌（帶牌面）
     if (name === "cardRob_" + side) {
-      arr(a[0]).forEach(function (o) { clear(M.mine, o && o.cardindex); M.theirs.push({ card: null, deck: false }); });
+      arr(a[0]).forEach(function (o) { if (!o) return; clear(M.theirs, o.cardindex); M.mine.push({ card: o.card, deck: false }); see(M, o.card); });
       return true;
     }
+    // 對手座位＝我的牌被搶，牌面就是我那張
     if (name === "cardRob_" + opp) {
-      arr(a[0]).forEach(function (o) { if (!o) return; clear(M.theirs, o.cardindex); M.mine.push({ card: o.card, deck: false }); see(M, o.card); });
+      arr(a[0]).forEach(function (o) {
+        var k = o && o.cardindex, s = typeof k === "number" ? M.mine[k] : null;
+        clear(M.mine, k);
+        M.theirs.push({ card: s && s.card ? s.card : null, deck: false });
+      });
       return true;
     }
     return false;
   }
 
+  /** 整張牌的種類：正反轉過來是同一張，照 (種類, 數字) 小的那半在上 */
+  function typeOf(c) {
+    var k1 = SUITS.indexOf(c[0]) * 100 + c[1], k2 = SUITS.indexOf(c[2]) * 100 + c[3];
+    return k1 <= k2 ? [c[0], c[1], c[2], c[3], k1 * 1000 + k2] : [c[2], c[3], c[0], c[1], k2 * 1000 + k1];
+  }
+  /** 這疊有哪些種類（排好）、每張屬於哪一種 */
+  function deckTypes(deck) {
+    var by = {}, list = [], of = [];
+    deck.forEach(function (c, i) {
+      var t = typeOf(c), k = t[4];
+      if (!by[k]) { by[k] = { card: t, total: 0 }; list.push(by[k]); }
+      by[k].total++;
+      of[i] = by[k];
+    });
+    list.sort(function (x, y) { return x.card[4] - y.card[4]; });
+    list.forEach(function (x, i) { x.at = i; });
+    return { list: list, of: of };
+  }
   function counts(M) {
-    var out = { unseen: 0, hidden: 0, suits: {} };
+    var out = { unseen: 0, hidden: 0, suits: {}, types: [] };
     SUITS.forEach(function (s) { out.suits[s] = { n: 0, total: 0 }; });
     if (!M.deck) return out;
+    if (!M.types) M.types = deckTypes(M.deck);
+    out.types = M.types.list.map(function () { return 0; });
     for (var i = 0; i < M.deck.length; i++) {
       if (M.seen[i]) continue;
       var c = M.deck[i];
       out.unseen++;
+      out.types[M.types.of[i].at]++;
       SUITS.forEach(function (s) {
         var v = Math.max(c[0] === s ? c[1] : 0, c[2] === s ? c[3] : 0);
         if (v > 0) { out.suits[s].n++; out.suits[s].total += v; }
@@ -271,20 +317,37 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
     var dfd = show ? defender(st) : null, roll = null;
     if (dfd && typeof M.atk === "number" && typeof M.def === "number") roll = dice(M.atk, M.def, M.hp[dfd]);
     var h = show && M.opp && CFG.history ? CFG.history[M.opp] || null : null;
+    hand(st, show ? m : null, M);
     // 三段都沒東西（例如表對不上、又不在攻防階段）就整個藏起來
     if (!show || (!ok && !roll && !h)) { if (P) P.root.setVisible(false); return; }
-    if (!P) P = st.panel = build(m);
+    if (!P) P = st.panel = build(st, m);
     if (!P) return;
     P.root.setVisible(true);
-    var key = JSON.stringify([c, M.deckLeft, roll, M.atk, M.def, h]);
+    var full = ok && st.mode === "full";
+    var key = JSON.stringify([c, M.deckLeft, roll, M.atk, M.def, h, full]);
     if (P.last === key) return;
     P.last = key;
     P.head.setText(ok ? "Unseen " + c.unseen : "");
     SUITS.forEach(function (s, i) {
       var n = ok ? c.suits[s].n : 0;
-      P.rows[i].setText(ok ? n + "  " + c.suits[s].total + "  " + (c.unseen > 0 ? pct(n / c.unseen) : "-") : "");
-      if (P.icons[i]) P.icons[i].setVisible(ok);
+      P.rows[i].setText(ok && !full ? n + "  " + c.suits[s].total + "  " + (c.unseen > 0 ? pct(n / c.unseen) : "-") : "");
+      if (P.icons[i]) P.icons[i].setVisible(ok && !full);
     });
+    // 整張牌模式：五種那幾行換成整疊每一種牌的格子，骰率與對手紀錄往下挪
+    var gridH = 0;
+    if (full && grid(P, m, M)) {
+      P.grid.root.setVisible(true);
+      P.grid.cells.forEach(function (g, i) {
+        var n = c.types[i] || 0;
+        g.text.setText(n + "/" + g.total);
+        g.root.setAlpha(n > 0 ? 1 : 0.3);
+      });
+      gridH = P.grid.h;
+    } else if (P.grid) P.grid.root.setVisible(false);
+    var top = full && gridH ? 22 + gridH + 6 : 118;
+    P.dice.forEach(function (t, i) { if (t.setY) t.setY(top + i * 18); });
+    P.hist.forEach(function (t, i) { if (t.setY) t.setY(top + 60 + i * 16); });
+    if (P.zone) { try { var zh = full && gridH ? 22 + gridH : 112; P.zone.setSize(190, zh); P.zone.input.hitArea.setTo(0, 0, 190, zh); } catch (e) {} }
     if (roll) {
       P.dice[0].setText("ATK " + M.atk + " vs DEF " + M.def);
       P.dice[1].setText("Avg " + roll.avg.toFixed(1) + "  Hit " + pct(roll.hit));
@@ -305,7 +368,8 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
    * 不放在右下：手牌一頁 9 張會排到 x=682，那裡會被蓋住。
    */
   var PANEL = { x: 10, y: 124 };
-  function build(m) {
+  var MODE_KEY = "ulrCardCountMode";
+  function build(st, m) {
     try {
       var root = m.add.container(PANEL.x, PANEL.y).setDepth(9);
       var font = { fontFamily: "BradleyGratis", fontSize: 17, resolution: 2 };
@@ -328,8 +392,175 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
       var small = { fontFamily: "font_light", fontSize: 13, resolution: 2 };
       var dice = [line(118, font), line(136, font), line(154, font)];
       var hist = [line(178, small), line(194, small)];
-      return { root: root, head: head, rows: rows, icons: icons, dice: dice, hist: hist, scene: m, last: null };
+      var P = { root: root, head: head, rows: rows, icons: icons, dice: dice, hist: hist, scene: m, last: null, grid: null, zone: null };
+      // 點面板切換「五種統計」與「整張牌」，記在這台電腦（localStorage）
+      if (typeof m.add.zone === "function") {
+        try {
+          var z = m.add.zone(0, 0, 190, 112).setOrigin(0, 0);
+          root.add(z);
+          z.setInteractive({ useHandCursor: true });
+          z.on("pointerup", function () {
+            st.mode = st.mode === "full" ? "suits" : "full";
+            try { localStorage.setItem(MODE_KEY, st.mode); } catch (e) {}
+            P.last = null;
+            draw(st);
+          });
+          P.zone = z;
+        } catch (e) {}
+      }
+      return P;
     } catch (e) { return null; }
+  }
+
+  /** 一張行動卡的正面，照官方 Lz 卡片類別的畫法（底圖＋上下兩半＋兩個數字，下半轉 180 度） */
+  function face(m, t) {
+    var c = m.add.container(0, 0);
+    var f = { fontFamily: "BradleyGratis", fontSize: 31, resolution: 2, stroke: "#000000", strokeThickness: 3 };
+    c.add(m.add.image(0, 0, "ActionCardImages", "base"));
+    c.add(m.add.image(0, 0, "ActionCardImages", t[0]));
+    c.add(m.add.image(0, 0, "ActionCardImages", t[2]).setAngle(180));
+    c.add(m.add.text(-16, -26, String(t[1]), f).setOrigin(0.5, 0.5));
+    c.add(m.add.text(16, 26, String(t[3]), f).setOrigin(0.5, 0.5).setAngle(180));
+    return c;
+  }
+  /** 伺服器的牌 → 畫得出來的東西：行動卡回 [上半, 數字, 下半, 數字]，事件卡回它的圖名 */
+  function faceOf(card) {
+    if (!card) return null;
+    if (card.type === "event" && typeof card.index === "number") return "event_" + card.index;
+    var a = half(card, 1), b = half(card, 2);
+    return a && b ? [a[0], a[1], b[0], b[1]] : null;
+  }
+  function faceAny(m, f) {
+    if (typeof f === "string") { var c = m.add.container(0, 0); c.add(m.add.image(0, 0, "EventCardImages", f)); return c; }
+    return face(m, f);
+  }
+
+  /** 整張牌的格子：一排 8 張、縮 0.4，底下「剩/總」。第一次切過去才建 */
+  var GRID = { cols: 8, w: 23, h: 50, scale: 0.4 };
+  function grid(P, m, M) {
+    if (P.grid && P.grid.deck === M.deck) return P.grid;
+    if (P.grid) { try { P.grid.root.destroy(); } catch (e) {} P.grid = null; }
+    if (!M.types || !m.textures.exists("ActionCardImages")) return null;
+    try {
+      var root = m.add.container(0, 22);
+      P.root.add(root);
+      var small = { fontFamily: "BradleyGratis", fontSize: 13, resolution: 2 };
+      var cells = M.types.list.map(function (ty, i) {
+        var x = (i % GRID.cols) * GRID.w + GRID.w / 2, y = Math.floor(i / GRID.cols) * GRID.h;
+        var cell = m.add.container(x, y);
+        var card = face(m, ty.card).setScale(GRID.scale);
+        card.setPosition(0, 17);
+        var text = m.add.text(0, 35, "", small).setStroke("black", 3).setOrigin(0.5, 0);
+        cell.add([card, text]);
+        root.add(cell);
+        return { root: cell, text: text, total: ty.total };
+      });
+      P.grid = { root: root, cells: cells, deck: M.deck, h: Math.ceil(cells.length / GRID.cols) * GRID.h };
+      return P.grid;
+    } catch (e) { return null; }
+  }
+
+  // ── 對手手牌 ──────────────────────────────────────────────────────────
+  //
+  // 官方對手手牌是 MainA.opponent_card（Lz 卡片類別，card_type "back"），排在右上 x=730-15*第幾張、
+  // y=-10：每張只露出右邊 15px、上緣 31px（左邊那張蓋在上面）。看過牌面的那幾張在露出來的那一條
+  // 畫上下兩半的數字（顏色照官方種類色），滑鼠移上去在底下顯示整張。
+  // 只畫看過的牌：被搶走的我的牌、收掠者收回的牌（伺服器本來就不送對手蓋著的牌）。
+  // 索引跟官方對不上（張數或空格不一樣）就整排不畫 —— 錯的標記比沒有糟。
+
+  var SUIT_COLOR = { swd: "#ff5a4a", gun: "#5ddc4a", shi: "#4aa8ff", mov: "#c77dff", spe: "#ffd23a" };
+  function aligned(ours, theirs) {
+    if (ours.length !== theirs.length) return false;
+    for (var i = 0; i < ours.length; i++) if (!ours[i] !== !theirs[i]) return false;
+    return true;
+  }
+  function hand(st, m, M) {
+    var H = st.hand;
+    if (H && H.scene !== m) { dropHand(st); H = null; }
+    var list = m && m.opponent_card;
+    var want = !!(m && M && Array.isArray(list) && aligned(M.theirs, list));
+    if (!H && !want) return;
+    if (!H) {
+      H = st.hand = { scene: m, chips: {}, pop: null, follow: null };
+      if (m.events && typeof m.events.on === "function") {
+        H.follow = function () { follow(H); };
+        m.events.on("postupdate", H.follow);
+      }
+    }
+    var keep = {};
+    if (want) {
+      for (var i = 0; i < list.length; i++) {
+        var b = list[i], s = M.theirs[i], f = s && faceOf(s.card);
+        if (!b || b.card_type !== "back" || !f) continue;
+        var k = JSON.stringify(f), ch = H.chips[i];
+        if (ch && (ch.back !== b || ch.key !== k)) { killChip(H, i); ch = null; }
+        if (!ch) ch = H.chips[i] = chip(H, m, b, f, k);
+        if (ch) keep[i] = 1;
+      }
+    }
+    for (var j in H.chips) if (!keep[j]) killChip(H, j);
+    follow(H);
+  }
+  function chip(H, m, back, f, key) {
+    try {
+      var root = m.add.container(back.x, back.y).setDepth((back.depth || 0) + 0.05);
+      var font = { fontFamily: "BradleyGratis", fontSize: 15, resolution: 2 };
+      // 露出來的那一條：x 從 +11 到 +26，y 到 back.y+41
+      var up = typeof f === "string" ? "E" : String(f[1]), dn = typeof f === "string" ? "" : String(f[3]);
+      var t1 = m.add.text(18.5, 18, up, font).setStroke("black", 3).setOrigin(0.5, 0.5);
+      var t2 = m.add.text(18.5, 33, dn, font).setStroke("black", 3).setOrigin(0.5, 0.5);
+      if (typeof f !== "string") { t1.setColor(SUIT_COLOR[f[0]] || "#ffffff"); t2.setColor(SUIT_COLOR[f[2]] || "#ffffff"); }
+      root.add([t1, t2]);
+      var ch = { root: root, back: back, key: key, face: f, over: null, out: null };
+      var img = back.card_image;
+      if (img && typeof img.on === "function") {
+        ch.over = function () { showPop(H, m, ch); };
+        ch.out = function () { hidePop(H); };
+        img.on("pointerover", ch.over);
+        img.on("pointerout", ch.out);
+      }
+      return ch;
+    } catch (e) { return null; }
+  }
+  function killChip(H, i) {
+    var ch = H.chips[i];
+    if (!ch) return;
+    try { var img = ch.back.card_image; if (img && ch.over) { img.off("pointerover", ch.over); img.off("pointerout", ch.out); } } catch (e) {}
+    if (H.pop && H.pop.chip === ch) hidePop(H);
+    try { ch.root.destroy(); } catch (e) {}
+    delete H.chips[i];
+  }
+  function showPop(H, m, ch) {
+    hidePop(H);
+    try {
+      var p = faceAny(m, ch.face);
+      p.setDepth(20);
+      H.pop = { root: p, chip: ch };
+      follow(H);
+    } catch (e) {}
+  }
+  function hidePop(H) { if (H.pop) { try { H.pop.root.destroy(); } catch (e) {} H.pop = null; } }
+  /** 每格跟著官方牌背走（抽牌、重排時牌背有 tween） */
+  function follow(H) {
+    for (var i in H.chips) {
+      var ch = H.chips[i], b = ch.back;
+      if (!b.scene) continue;
+      ch.root.setPosition(b.x, b.y);
+      ch.root.setVisible(b.visible !== false && (b.alpha === undefined || b.alpha > 0.5));
+    }
+    if (H.pop) {
+      var c = H.pop.chip.back;
+      // 右上 MENU 鈕在 x≈685～730、y≈80～108：預覽不要蓋到它
+      H.pop.root.setPosition(Math.max(30, Math.min(650, c.x + 18)), 78);
+    }
+  }
+  function dropHand(st) {
+    var H = st.hand;
+    if (!H) return;
+    for (var j in H.chips) killChip(H, j);
+    hidePop(H);
+    try { if (H.follow && H.scene.events) H.scene.events.off("postupdate", H.follow); } catch (e) {}
+    st.hand = null;
   }
 
   // ── 監聽 ──────────────────────────────────────────────────────────────
@@ -403,6 +634,8 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
     try { clearInterval(st.timer); } catch (e) {}
     detach(st);
     try { if (st.panel) st.panel.root.destroy(); } catch (e) {}
+    // 對手手牌的標記用那一版自己的拆法（舊版沒有）
+    try { if (st.dropHand) st.dropHand(); } catch (e) {}
     try {
       var K = keys(), m = K ? K.MainA : null, P = m ? Object.getPrototypeOf(m) : null;
       if (P && P.init && P.init.__ulrCardCount) P.init = P.init.__ulrCardCount;
@@ -411,8 +644,10 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
   }
 
   restore();
-  var st = { version: CFG.version, match: null, side: null, sock: null, onAny: null, panel: null, hooked: false, reason: null, timer: null };
+  var st = { version: CFG.version, match: null, side: null, sock: null, onAny: null, panel: null, hand: null, hooked: false, reason: null, timer: null, mode: "suits" };
+  try { if (localStorage.getItem(MODE_KEY) === "full") st.mode = "full"; } catch (e) {}
   st.restore = restore;
+  st.dropHand = function () { dropHand(st); };
   st.setEnabled = function (on) { CFG.enabled = !!on; draw(st); };
   st.setHistory = function (json) {
     try { CFG.history = JSON.parse(json) || {}; if (st.panel) st.panel.last = null; draw(st); return "ok"; }
@@ -420,7 +655,7 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
   };
   st.status = function () {
     var M = st.match;
-    return { installed: true, version: st.version, enabled: CFG.enabled, active: usable(M), stage: M ? M.stage : null,
+    return { installed: true, version: st.version, enabled: CFG.enabled, active: usable(M), stage: M ? M.stage : null, mode: st.mode,
       unseen: usable(M) ? counts(M).unseen : null, reason: M && M.bad ? "表對不上：" + M.bad : (M && M.partial ? "這場中途才接上" : st.reason) };
   };
   window[FLAG] = st;
@@ -473,6 +708,7 @@ export function parseCardCountStatus(raw: string): CardCountStatus {
       stage: typeof o.stage === "string" ? o.stage : null,
       unseen: typeof o.unseen === "number" ? o.unseen : null,
       reason: typeof o.reason === "string" ? o.reason : null,
+      mode: o.mode === "full" ? "full" : "suits",
     };
   } catch {
     return {
@@ -483,6 +719,7 @@ export function parseCardCountStatus(raw: string): CardCountStatus {
       stage: null,
       unseen: null,
       reason: `頁面回了讀不懂的東西：${raw.slice(0, 120)}`,
+      mode: "suits",
     };
   }
 }

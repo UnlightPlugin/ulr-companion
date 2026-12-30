@@ -15,8 +15,11 @@
  * | `card_rotate_player(i, 轉?, …)`／`_opponent(i, 轉?)` | 轉到 180 度＝下半生效 |
  * | `cardOpen_<對手座位>([{cardindex, card}])` | 對手出的牌翻開 |
  * | `goToBochi(我的 i[], 對手 i[])`／`card_remove_*`／`card_break_*` | 那格清空（索引不壓縮） |
- * | `cardRob_<我的座位>([{cardindex}])` | 我的牌被搶：我這格清空、對手多一張蓋牌 |
- * | `cardRob_<對手座位>([{cardindex, card}])` | 我搶到對手的牌：對手那格清空、我多一張 |
+ * | `cardRob_<我的座位>([{cardindex, card}])` | 我搶到對手的牌：對手那格清空、我多一張 |
+ * | `cardRob_<對手座位>([{cardindex}])` | 我的牌被搶：我這格清空、對手多一張（牌面就是我那張） |
+ *
+ * ⚠ cardRob 的方向 2026-11-22 對過官方 handler（70697 模組）與實際牌譜（自己的沃蘭德搶牌
+ * 收到的是 `cardRob_<我的座位>` 而且帶牌面）。之前寫反了，搶到的牌沒算進看過的。
  * | `actioncard_changed([{cardindex, card}])` | 我手上那張的數值被改 |
  * | `add_actioncards(n)` | 牌堆 +n（開場與洗牌） |
  * | `move_power(我, 對手, 我的方向, 對手方向)` | 相對順序（我方在前） |
@@ -638,15 +641,6 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     }
     if (name === `cardRob_${pov}`) {
       const list = Array.isArray(a[0]) ? a[0] : [];
-      for (const x of list) {
-        clear(me(), asCard(x)?.cardindex);
-        them().cards.push({ card: null, played: false, rotated: false, src: "rob" });
-      }
-      push(i, "discard", pov, `我方被搶走 ${list.length} 張牌`);
-      return;
-    }
-    if (name === `cardRob_${opp}`) {
-      const list = Array.isArray(a[0]) ? a[0] : [];
       const labels: string[] = [];
       for (const x of list) {
         const o = asCard(x);
@@ -657,6 +651,18 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
         labels.push(cardLabel(c));
       }
       push(i, "draw", pov, `我方搶到：${labels.join("、")}`);
+      return;
+    }
+    if (name === `cardRob_${opp}`) {
+      // 被搶的是我手上那格，牌面我本來就知道 —— 跟著搬到對手那邊
+      const list = Array.isArray(a[0]) ? a[0] : [];
+      for (const x of list) {
+        const k = asCard(x)?.cardindex;
+        const c = slotAt(me(), k)?.card ?? null;
+        clear(me(), k);
+        them().cards.push({ card: c, played: false, rotated: false, src: "rob" });
+      }
+      push(i, "discard", pov, `我方被搶走 ${list.length} 張牌`);
       return;
     }
     if (/^phaselabel_[AB]$/.test(name)) return;
