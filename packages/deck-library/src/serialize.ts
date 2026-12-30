@@ -220,6 +220,9 @@ export function parseLibrary(raw: string | unknown, fallbackAccount: string): Pa
   if (hiddenWeapons !== null) lib.hiddenWeapons = hiddenWeapons;
   const favoriteEvents = parseFavorites(data.favoriteEvents);
   if (favoriteEvents !== null) lib.favoriteEvents = favoriteEvents;
+  // 庫藏的角色：同一個形狀（cards 裝角色編號，一樣是正整數）。
+  const stash = parseFavorites(data.stashCharas);
+  if (stash !== null) lib.stashCharas = stash;
   // 首頁立繪：同一套「沒有這欄 = 沒設過」。
   const stand = parseLobbyStand(data.lobbyStand);
   if (stand !== null) lib.lobbyStand = stand;
@@ -289,6 +292,12 @@ export function serializeLibrary(library: DeckLibrary): string {
     out.favoriteEvents = {
       cards: library.favoriteEvents.cards,
       updatedAt: library.favoriteEvents.updatedAt,
+    };
+  }
+  if (library.stashCharas !== undefined) {
+    out.stashCharas = {
+      cards: library.stashCharas.cards,
+      updatedAt: library.stashCharas.updatedAt,
     };
   }
   if (library.lobbyStand !== undefined) out.lobbyStand = serializeLobbyStand(library.lobbyStand);

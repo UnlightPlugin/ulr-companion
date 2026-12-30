@@ -110,14 +110,18 @@ export type {
 export {
   buildCharaPickerPatchScript,
   buildCharaPickerStateExpression,
+  CHARA_NUM_SNIPPET,
   CHARA_PICKER_MODES,
   CHARA_PICKER_SCRIPT_VERSION,
   CHARA_PICKER_STATUS_EXPRESSION,
   CHARA_PICKER_UNINSTALL_EXPRESSION,
+  CHARA_RARITY_VIEWS,
+  CHARA_VIEW_SNIPPET,
   DEFAULT_CHARA_PICKER_MODE,
   DEFAULT_CHARA_PICKER_POLL_MS,
   isCharaPickerMode,
   isCharaPickerReport,
+  isCharaRarityView,
   parseCharaPickerStatus,
   PICK_CARD_SNIPPET,
   WEAPON_VIEW_SNIPPET,
@@ -128,6 +132,7 @@ export type {
   CharaPickerReport,
   CharaPickerState,
   CharaPickerStatus,
+  CharaRarityView,
 } from "./patch-chara-picker.js";
 
 export {

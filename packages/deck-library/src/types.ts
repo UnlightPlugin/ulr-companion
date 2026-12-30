@@ -286,6 +286,11 @@ export interface DeckLibrary {
    */
   favoriteEvents?: FavoriteEvents;
   /**
+   * **庫藏的角色**（牌組編輯 Character 分頁的 [Stash]），見 {@link StashCharas}。
+   * 沒有這一欄 = 還沒設過，規則跟 `favorites` 一樣。
+   */
+  stashCharas?: StashCharas;
+  /**
    * **首頁立繪**（Library 愛心的複選＋首頁編輯模式的擺法），見 {@link LobbyStand}。
    * 沒有這一欄 = 還沒設過，規則跟 `favorites` 一樣。
    */
@@ -309,6 +314,15 @@ export type FavoriteEvents = FavoriteCards;
  * 形狀與合併規則也一樣：整份一個時間戳、較新的整份贏。
  */
 export type HiddenWeapons = FavoriteCards;
+
+/**
+ * 庫藏的角色（玩家 2026-12-17：「把角色永久隱藏，只有看庫藏時才看得到」）。
+ * 存**角色編號**（角色鍵 `cc017` 的 17），不是卡片 id —— 收的是整個角色。
+ *
+ * 牌組編輯 Character 分頁平常不畫這些角色的卡、[Chara] 一覽也不列；按 [Stash]
+ * 才只看它們。跟最愛一樣上雲，形狀與合併規則也一樣（`cards` 裝的是角色編號）。
+ */
+export type StashCharas = FavoriteCards;
 
 /**
  * 最愛卡片。存角色卡的卡片 id（`CharaCards[].id`，跟 `DeckContent.charaId` 同一種），

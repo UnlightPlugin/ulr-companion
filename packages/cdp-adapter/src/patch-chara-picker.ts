@@ -8,9 +8,21 @@
  *   │  按 [Chara] 之後：同一塊換成 12×6、一張縮一半    │ ← 每個持有的角色一張代表卡，
  *   │  （42×60），全部角色一頁放完                       │   點一張 = 勾選／取消那個角色
  *   └──────────────────────────────────────────────────┘
- *   [1] Page [Favorite]        ◀ 1 / 25 ▶  [Chara] 抽出 [--ALL-- ▾]
+ *   [1] Page [Favorite][Stash][L/R]  ◀ 1 / 25 ▶  [Chara] 抽出 [--ALL-- ▾]
  *                                                        [複製卡片]      [最愛卡片]
  * ```
+ *
+ * 2026-12-17 加的（玩家：「Favorite 可以縮短，要增加庫藏角色，把角色永久隱藏，只有看
+ * 庫藏時才看得到被隱藏的；然後可增加切換顯示 限R卡、L卡、L/R卡 按鈕，偏好會記住」）：
+ *
+ * - **[Stash]（庫藏）**：在 [Chara] 一覽裡**右鍵**一個角色 = 收進庫藏。之後 Character
+ *   格線與 [Chara] 一覽都不畫它（[Favorite] 也不畫）；按 [Stash] 才只看庫藏的角色，
+ *   在那邊的一覽裡右鍵 = 拿出來。存在牌組庫（`DeckLibrary.stashCharas`，跟最愛一起上雲），
+ *   存角色編號。例外：玩家用原版「抽出」明白勾了庫藏的角色，照樣畫。
+ * - **[L/R]**：全部 → 只看 L 卡 → 只看 R 卡，循環。格線與一覽都照它濾；選擇存在托盤
+ *   設定檔（`charaRarity`），下次開還是那一種。
+ *
+ * 過濾規則見 {@link CHARA_VIEW_SNIPPET}。
  *
  * 三樣東西：
  *
@@ -109,7 +121,7 @@ const FLAG = "__ulrCharaPicker";
  * 腳本版本。**改動注入腳本裡任何一行就 +1**，修 bug 也算。
  * 跟 `patch-cost-toggle` 一樣是「先拆再裝」。
  */
-export const CHARA_PICKER_SCRIPT_VERSION = 4;
+export const CHARA_PICKER_SCRIPT_VERSION = 5;
 
 /** 輪詢間隔。「最愛卡片」鈕要跟著預覽換，500ms 的延遲點得出來。 */
 export const DEFAULT_CHARA_PICKER_POLL_MS = 200;
@@ -134,6 +146,15 @@ export function isCharaPickerMode(value: unknown): value is CharaPickerMode {
   return typeof value === "string" && (CHARA_PICKER_MODES as readonly string[]).includes(value);
 }
 
+/** Character 分頁格線只畫哪種卡：全部、只有 L 卡（rarity ≤ 5）、只有 R 卡（rarity ≥ 6）。 */
+export type CharaRarityView = "all" | "L" | "R";
+
+export const CHARA_RARITY_VIEWS: readonly CharaRarityView[] = ["all", "L", "R"] as const;
+
+export function isCharaRarityView(value: unknown): value is CharaRarityView {
+  return typeof value === "string" && (CHARA_RARITY_VIEWS as readonly string[]).includes(value);
+}
+
 /** Node 推給頁面的狀態。 */
 export interface CharaPickerState {
   mode: CharaPickerMode;
@@ -143,6 +164,13 @@ export interface CharaPickerState {
   hiddenWeapons: number[];
   /** 最愛的事件卡 id（`EventCards[].id`），照加入順序。跟 `favorites` 分開（id 會重疊）。 */
   favoriteEvents: number[];
+  /**
+   * 庫藏的角色編號（角色鍵 `cc017` 的 17）。平常不畫、[Stash] 開著才只畫它們。
+   * 沒給 = 空的（舊版托盤）。存在牌組庫，跟最愛一樣要 `favoritesReady`。
+   */
+  stashCharas?: number[];
+  /** [L/R] 鈕的選擇（托盤設定檔記著）。沒給 = `all`。 */
+  rarity?: CharaRarityView;
   /**
    * 最愛與隱藏清單存得進去嗎（托盤讀到這個帳號的牌組庫了沒）。`false` 時兩顆最愛鈕
    * 與「隱藏裝備」都不畫 —— 點了存不進去的鈕比沒有鈕更糟。
@@ -154,14 +182,29 @@ export type CharaPickerReport =
   | { type: "card-favorite"; card: number; on: boolean }
   | { type: "weapon-hidden"; card: number; on: boolean }
   | { type: "event-favorite"; card: number; on: boolean }
+  /** [Chara] 一覽右鍵：角色收進／拿出庫藏。`chara` 是角色編號（`cc017` → 17）。 */
+  | { type: "chara-stash"; chara: number; on: boolean }
+  /** 按了 [L/R]：換成這一種。 */
+  | { type: "chara-rarity"; rarity: CharaRarityView }
   | { type: "chara-picker-error"; message: string };
 
 export function isCharaPickerReport(value: unknown): value is CharaPickerReport {
   if (typeof value !== "object" || value === null) return false;
-  const v = value as { type?: unknown; card?: unknown; on?: unknown; message?: unknown };
+  const v = value as {
+    type?: unknown;
+    card?: unknown;
+    chara?: unknown;
+    on?: unknown;
+    rarity?: unknown;
+    message?: unknown;
+  };
   if (v.type === "card-favorite" || v.type === "weapon-hidden" || v.type === "event-favorite") {
     return Number.isSafeInteger(v.card) && (v.card as number) > 0 && typeof v.on === "boolean";
   }
+  if (v.type === "chara-stash") {
+    return Number.isSafeInteger(v.chara) && (v.chara as number) > 0 && typeof v.on === "boolean";
+  }
+  if (v.type === "chara-rarity") return isCharaRarityView(v.rarity);
   if (v.type === "chara-picker-error") return typeof v.message === "string";
   return false;
 }
@@ -235,6 +278,52 @@ const FAV_TIP: Record<string, string> = {
   tcn: "只顯示最愛卡片",
 };
 
+/** [Stash] 鈕 hover 的說明。 */
+const STASH_TIP: Record<string, string> = {
+  ja: "しまったキャラだけ表示。[Chara] で右クリック：しまう／戻す",
+  en: "Show stashed characters only. Right-click in [Chara]: stash / unstash",
+  kr: "보관한 캐릭터만 표시. [Chara]에서 우클릭: 보관／해제",
+  scn: "只显示库藏的角色。在 [Chara] 里右键：收进／拿出库藏",
+  tcn: "只顯示庫藏的角色。在 [Chara] 裡右鍵：收進／拿出庫藏",
+};
+
+/** [Chara] 一覽 hover 時接在角色名後面的那一行：[還沒收時, 已經收了時]。 */
+const STASH_HINT: Record<string, [string, string]> = {
+  ja: ["右クリック：しまう", "右クリック：戻す"],
+  en: ["Right-click: stash", "Right-click: unstash"],
+  kr: ["우클릭: 보관", "우클릭: 보관 해제"],
+  scn: ["右键：收进库藏", "右键：拿出库藏"],
+  tcn: ["右鍵：收進庫藏", "右鍵：拿出庫藏"],
+};
+
+/** [L/R] 鈕 hover 的說明：照現在的選擇（all／L／R）。 */
+const RARITY_TIP: Record<string, Record<CharaRarityView, string>> = {
+  ja: {
+    all: "L・R 両方表示（クリックで L のみ）",
+    L: "L カードのみ（クリックで R のみ）",
+    R: "R カードのみ（クリックで両方）",
+  },
+  en: {
+    all: "Showing L and R (click: L only)",
+    L: "L cards only (click: R only)",
+    R: "R cards only (click: both)",
+  },
+  kr: { all: "L·R 모두 표시 (클릭: L만)", L: "L 카드만 (클릭: R만)", R: "R 카드만 (클릭: 모두)" },
+  scn: {
+    all: "L、R 卡都显示（点一下：只看 L）",
+    L: "只显示 L 卡（点一下：只看 R）",
+    R: "只显示 R 卡（点一下：都显示）",
+  },
+  tcn: {
+    all: "L、R 卡都顯示（點一下：只看 L）",
+    L: "只顯示 L 卡（點一下：只看 R）",
+    R: "只顯示 R 卡（點一下：都顯示）",
+  },
+};
+
+/** [L/R] 鈕上的字。 */
+const RARITY_LABEL: Record<CharaRarityView, string> = { all: "L/R", L: "L", R: "R" };
+
 /**
  * 版面。畫布 760×680。2026-09-26 實機量：
  *
@@ -245,6 +334,10 @@ const FAV_TIP: Record<string, string> = {
  * - 右邊預覽區的資料面板 chara_info x 580..748（中心 664）
  * - 「複製卡片」btn_copy (616,612) 64×56 → x 584..648，離面板左緣 4（R 卡是同位置的
  *   btn_story）。「最愛卡片」鈕照面板中心鏡射過去：x 680..744、中心 712
+ *
+ * 2026-12-17 實機量：「Page」右緣 68、◀ 左緣 224。Character 分頁那一排（玩家：
+ * 「Favorite 可以縮短」）從 76 起排三顆、間隔 4：[Favorite] 56、[Stash] 44、[L/R] 36
+ * → 76..220，不碰到 ◀。Event 分頁的 [Favorite] 在右邊，寬度不變（favW）。
  */
 const LAYOUT = {
   gridX: 24,
@@ -258,6 +351,10 @@ const LAYOUT = {
   pickerW: 52,
   pickerH: 20,
   favW: 104,
+  charaFavW: 56,
+  stashW: 44,
+  rarityW: 36,
+  rowGap: 4,
   favBtnX: 712,
   favBtnY: 612,
   /** [Chara Weapon] 與 Event 分頁的 [Favorite]：右緣切齊「抽出」下拉的右緣（格線右緣 548）。 */
@@ -308,6 +405,52 @@ export const WEAPON_VIEW_SNIPPET = `function ulrWeaponView(list, rows, opt) {
       return a.group - b.group || a.slot - b.slot || a.at - b.at;
     });
     return out.map(function (x) { return x.w; });
+  }`;
+
+// ---------------------------------------------------------------------------
+// Character 分頁的過濾（[Favorite]、[Stash]、[L/R]）
+// ---------------------------------------------------------------------------
+
+/**
+ * 角色鍵 → 角色編號（`cc017` → 17）；不是 `cc` 開頭的（怪物 `mc…`）回 null。
+ * **同時給頁面與測試用**（ES5）。不用正規式：注入腳本裡反斜線會被吃掉。
+ */
+export const CHARA_NUM_SNIPPET = `function ulrCharaNum(key) {
+    if (typeof key !== "string" || key.indexOf("cc") !== 0) return null;
+    var n = Number(key.slice(2));
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }`;
+
+/**
+ * Character 格線要畫哪幾張。**同時給頁面與測試用**（ES5、不碰頁面，要先有
+ * {@link CHARA_NUM_SNIPPET}）。原版 card_filter 產出的 `chara_card` 再濾一次：
+ *
+ * - `rows`：`{ id: CharaCards 那一列 }`
+ * - `opt.fav`：[Favorite] 開著時是最愛清單，關著是 null
+ * - `opt.rarity`：`all`／`L`／`R`（rarity ≥ 6 是 R 卡；只管 kind 0 的角色卡）
+ * - `opt.stash`、`opt.stashOn`：庫藏的角色編號、[Stash] 開著沒
+ * - `opt.picked`：原版「抽出」勾的角色鍵（`chara_filter`）
+ *
+ * ```
+ *   [Stash] 開著   只留庫藏角色的卡
+ *   關著           庫藏角色的卡拿掉 —— 除非玩家用原版「抽出」明白勾了那個角色
+ *                  （勾了卻一張都不給看，只會讓人以為壞了）
+ * ```
+ *
+ * [Favorite] 也照這條：最愛的卡屬於庫藏角色，平常一樣不畫（玩家：「只有看庫藏時才看得到」）。
+ */
+export const CHARA_VIEW_SNIPPET = `function ulrCharaView(list, rows, opt) {
+    return list.filter(function (c) {
+      if (!c) return false;
+      if (opt.fav !== null && opt.fav.indexOf(c.card_id) === -1) return false;
+      var r = rows[c.card_id];
+      if (!r) return !opt.stashOn;
+      if (r.kind === 0 && opt.rarity !== "all" && (r.rarity >= 6 ? "R" : "L") !== opt.rarity) return false;
+      var n = ulrCharaNum(r.chara);
+      var stashed = n !== null && opt.stash.indexOf(n) !== -1;
+      if (opt.stashOn) return stashed;
+      return !stashed || opt.picked.indexOf(r.chara) !== -1;
+    });
   }`;
 
 // ---------------------------------------------------------------------------
@@ -373,6 +516,10 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
     favTip: FAV_TIP,
     hideButton: HIDE_BUTTON,
     weaponTip: WEAPON_TIP,
+    stashTip: STASH_TIP,
+    stashHint: STASH_HINT,
+    rarityTip: RARITY_TIP,
+    rarityLabel: RARITY_LABEL,
     layout: LAYOUT,
   };
 
@@ -384,6 +531,8 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
   ${WEBPACK_REQUIRE_SNIPPET}
   ${PICK_CARD_SNIPPET}
   ${WEAPON_VIEW_SNIPPET}
+  ${CHARA_NUM_SNIPPET}
+  ${CHARA_VIEW_SNIPPET}
 
   function gameLang() {
     return typeof window.lang === "string" && window.lang.length > 0 ? window.lang : "en";
@@ -535,11 +684,18 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
 
     var cc = json(sc, "CharaCards") || [];
     var owned = ownedMap(sc);
+    var rar = st.state.rarity;
+    // 只看 R：代表卡挑最高等 R；只看 L 而設定是 R：挑 L5。
+    var mode = rar === "R" ? "R" : rar === "L" && st.state.mode === "R" ? "L5" : st.state.mode;
     // 只畫手上有卡的角色（玩家 2026-09-26：「沒持有的角色不要顯示」）。
+    // [Stash] 開著只畫庫藏的角色，關著只畫沒收的；[L/R] 只看某一種時，手上沒有那種卡的不畫。
     var list = [];
     charaKeys(sc).forEach(function (key) {
-      var mine = cc.filter(function (r) { return r && r.chara === key && r.kind === 0; });
-      var rep = ulrPickCard(mine, owned, st.state.mode);
+      if (isStashed(st, key) !== st.stashOn) return;
+      var mine = cc.filter(function (r) {
+        return r && r.chara === key && r.kind === 0 && (rar === "all" || (r.rarity >= 6 ? "R" : "L") === rar);
+      });
+      var rep = ulrPickCard(mine, owned, mode);
       if (rep !== null && rep.owned) list.push({ key: key, id: rep.id });
     });
 
@@ -579,14 +735,23 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
       hit.on("pointerover", function () {
         m.hover = true;
         paintMarks(st, sc);
-        showInfo(sc, "[b]" + name + "[/b]");
+        var text = "[b]" + name + "[/b]";
+        if (st.state.favoritesReady) text += "\\n" + pick(CFG.stashHint, gameLang())[st.stashOn ? 1 : 0];
+        showInfo(sc, text);
       });
       hit.on("pointerout", function () {
         m.hover = false;
         paintMarks(st, sc);
         hideInfo(sc);
       });
-      hit.on("pointerup", function () { toggleChara(st, sc, key); });
+      // 左鍵勾選；右鍵收進／拿出庫藏。
+      hit.on("pointerup", function (pointer) {
+        if (pointer && typeof pointer.rightButtonReleased === "function" && pointer.rightButtonReleased()) {
+          toggleStash(st, sc, key);
+        } else {
+          toggleChara(st, sc, key);
+        }
+      });
       ov.tiles.push(card);
       if (m.img) { ov.tiles.push(m.img); ov.marks.push(m); }
     });
@@ -635,6 +800,39 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
     paintMarks(st, sc);
   }
 
+  function isStashed(st, key) {
+    var n = ulrCharaNum(key);
+    return n !== null && st.state.stashCharas.indexOf(n) !== -1;
+  }
+
+  /**
+   * 一覽右鍵：把那個角色收進／拿出庫藏（樂觀更新，真相由 Node 存完再推回來）。
+   * 收了就不在這一邊的一覽裡了，所以一覽照新的清單重建；它在「抽出」的勾選也拿掉
+   * （留著的話，平常的格線會因為「明白勾了」而照樣畫它）。
+   */
+  function toggleStash(st, sc, key) {
+    var n = ulrCharaNum(key);
+    if (n === null || !st.state.favoritesReady) return;
+    play(sc);
+    hideInfo(sc);
+    var cur = st.state.stashCharas;
+    var on = cur.indexOf(n) === -1;
+    st.state.stashCharas = on ? cur.concat([n]) : cur.filter(function (k) { return k !== n; });
+    report({ type: "chara-stash", chara: n, on: on });
+    var f = sc.chara_filter || [];
+    if (f.indexOf(key) !== -1) sc.chara_filter = f.filter(function (k) { return k !== key; });
+    refreshView(st, sc);
+  }
+
+  /** 格線照新的過濾重畫；一覽開著就照新的清單重建。 */
+  function refreshView(st, sc) {
+    var open = !!st.overlay;
+    sc.chara_page = 1;
+    if (open) closePicker(st);
+    redraw(sc);
+    if (open) openPicker(st, sc);
+  }
+
   // -------------------------------------------------------------------------
   // [Chara] 鈕
   // -------------------------------------------------------------------------
@@ -678,41 +876,68 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
   // [Favorite] 鈕（「1 Page」右邊）
   // -------------------------------------------------------------------------
 
-  function mountFav(st, sc) {
-    var x = 76;
-    try { x = Math.round(sc.page_btn_label.getTopRight().x) + 8; } catch (e) {}
-    var cx = x + L.favW / 2;
-    var base = sc.add.nineslice(cx, L.rowY, "btn_gene", 0, L.favW, 20, 4, 4, 4, 4).setDepth(20);
-    var text = sc.add.text(cx, L.rowY, "Favorite", {
+  /**
+   * 「1 Page」右邊那一排的一顆鈕（btn_gene ＋ 黑字，照 [Chara] 的畫法）。
+   * isOn() 為真時停在按下去的樣子；tip() 是 hover 說明。
+   */
+  function rowButton(st, sc, x0, w, label, tip, isOn, onUp) {
+    var cx = x0 + w / 2;
+    var base = sc.add.nineslice(cx, L.rowY, "btn_gene", 0, w, L.pickerH, 4, 4, 4, 4).setDepth(20);
+    var text = sc.add.text(cx, L.rowY, label, {
       fontFamily: "font_medium", fontSize: 12, resolution: 2, color: "black"
     }).setOrigin(0.5, 0.5).setDepth(21);
+    var b = { base: base, text: text, isOn: isOn };
     base.setInteractive();
     base.on("pointerover", function () {
       base.setTexture("btn_gene", 1);
-      showInfo(sc, pick(CFG.favTip, gameLang()));
+      showInfo(sc, tip());
     });
-    base.on("pointerout", function () { paintFav(st); hideInfo(sc); });
+    base.on("pointerout", function () { paintRow(b); hideInfo(sc); });
     base.on("pointerdown", function () { base.setTexture("btn_gene", 0); });
     base.on("pointerup", function () {
       play(sc);
       hideInfo(sc);
-      setFavOn(st, sc, !st.favOn);
+      onUp();
     });
-    st.fav = { base: base, text: text };
     st.mine.push(base, text);
+    paintRow(b);
+    return b;
+  }
+
+  function paintRow(b) {
+    if (!b || !alive(b.base)) return;
+    try { b.base.setTexture("btn_gene", b.isOn() ? 1 : 0); } catch (e) {}
+  }
+
+  /** [Favorite]、[Stash]、[L/R]：從「Page」右邊排過去（版面見 LAYOUT）。 */
+  function mountRow(st, sc) {
+    var x = 76;
+    try { x = Math.round(sc.page_btn_label.getTopRight().x) + 8; } catch (e) {}
+    if (st.state.favoritesReady) {
+      st.fav = rowButton(st, sc, x, L.charaFavW, "Favorite",
+        function () { return pick(CFG.favTip, gameLang()); },
+        function () { return st.favOn; },
+        function () { setFavOn(st, sc, !st.favOn); });
+      x += L.charaFavW + L.rowGap;
+      st.stash = rowButton(st, sc, x, L.stashW, "Stash",
+        function () { return pick(CFG.stashTip, gameLang()); },
+        function () { return st.stashOn; },
+        function () { setStashOn(st, sc, !st.stashOn); });
+      x += L.stashW + L.rowGap;
+    }
+    st.rarityBtn = rowButton(st, sc, x, L.rarityW, CFG.rarityLabel[st.state.rarity],
+      function () { return pick(CFG.rarityTip, gameLang())[st.state.rarity]; },
+      function () { return st.state.rarity !== "all"; },
+      function () { cycleRarity(st, sc); });
   }
 
   /** 開著時鈕停在按下去的樣子。 */
-  function paintFav(st) {
-    var f = st.fav;
-    if (!f || !alive(f.base)) return;
-    try { f.base.setTexture("btn_gene", st.favOn ? 1 : 0); } catch (e) {}
-  }
+  function paintFav(st) { paintRow(st.fav); paintRow(st.stash); paintRow(st.rarityBtn); }
 
-  /** 打開 = 格線只剩最愛卡片（清掉人物篩選，「顯示所有最愛卡片」）。 */
+  /** 打開 = 格線只剩最愛卡片（清掉人物篩選，「顯示所有最愛卡片」）。跟 [Stash] 二選一。 */
   function setFavOn(st, sc, on) {
     st.favOn = on;
-    if (on) sc.chara_filter = [];
+    if (on) { sc.chara_filter = []; st.stashOn = false; }
     sc.chara_page = 1;
     closePicker(st);
     paintFav(st);
@@ -720,17 +945,68 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
   }
 
   /**
+   * 打開 = 格線與 [Chara] 一覽都只剩庫藏的角色；關掉 = 回到平常（庫藏的不畫）。
+   * 兩個方向都清掉人物篩選：另一邊勾的角色在這一邊一張都不會有。跟 [Favorite] 二選一。
+   */
+  function setStashOn(st, sc, on) {
+    st.stashOn = on;
+    if (on) st.favOn = false;
+    sc.chara_filter = [];
+    sc.chara_page = 1;
+    closePicker(st);
+    paintFav(st);
+    redraw(sc);
+  }
+
+  /** [L/R]：全部 → 只看 L → 只看 R → 全部。回報給托盤記著（偏好），格線與一覽照新的重畫。 */
+  function cycleRarity(st, sc) {
+    var next = { all: "L", L: "R", R: "all" }[st.state.rarity] || "all";
+    st.state.rarity = next;
+    report({ type: "chara-rarity", rarity: next });
+    paintRarity(st);
+    refreshView(st, sc);
+  }
+
+  function paintRarity(st) {
+    var b = st.rarityBtn;
+    if (!b || !alive(b.text)) return;
+    try { b.text.setText(CFG.rarityLabel[st.state.rarity]); } catch (e) {}
+    paintRow(b);
+  }
+
+  /** 角色卡 id → CharaCards 那一列。CharaCards 換了（不會，但保險）才重建。 */
+  function charaRows(st, sc) {
+    var cc = json(sc, "CharaCards");
+    if (!Array.isArray(cc)) return {};
+    if (st.rowsOf !== cc) {
+      var out = {};
+      for (var i = 0; i < cc.length; i++) if (cc[i]) out[cc[i].id] = cc[i];
+      st.rows = out;
+      st.rowsOf = cc;
+    }
+    return st.rows;
+  }
+
+  /**
    * 包住 sc.card_filter：原版 refresh 每次都先叫它從 registry 產出格線要畫的
-   * chara_card。[Favorite] 開著時在它之後再濾一次卡片 id。
+   * chara_card。在它之後照 [Favorite]／[Stash]／[L/R] 再濾一次（見 ulrCharaView）。
    */
   function favFilter(orig) {
     return function () {
       var r = orig.apply(this, arguments);
       try {
         var cur = window[FLAG];
-        if (cur && cur.favOn && this.category === "chara" && Array.isArray(this.chara_card)) {
-          var fav = cur.state.favorites;
-          this.chara_card = this.chara_card.filter(function (c) { return c && fav.indexOf(c.card_id) !== -1; });
+        if (cur && this.category === "chara" && Array.isArray(this.chara_card)) {
+          var s = cur.state;
+          if (cur.favOn || cur.stashOn || s.rarity !== "all" || s.stashCharas.length > 0) {
+            this.chara_card = ulrCharaView(this.chara_card, charaRows(cur, this), {
+              fav: cur.favOn ? s.favorites : null,
+              rarity: s.rarity,
+              stash: s.stashCharas,
+              stashOn: cur.stashOn,
+              picked: this.chara_filter || []
+            });
+          }
         }
       } catch (e) {}
       return r;
@@ -1073,7 +1349,8 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
   function mount(st, sc) {
     st.scene = sc;
     mountPicker(st, sc);
-    if (st.state.favoritesReady) { mountFav(st, sc); mountEventFav(st, sc); }
+    mountRow(st, sc);
+    if (st.state.favoritesReady) mountEventFav(st, sc);
     mountWeapon(st, sc);
     // 原版每次重畫格線（翻頁、切分頁、原版「抽出」、換牌組）之前先把角色一覽收起來
     // —— 否則新畫的 18 張會露在一覽底下，而且點得到。一覽裡勾選自己叫的不算。
@@ -1106,9 +1383,10 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
 
   function detach(st) {
     var sc = st.scene;
-    var wasFav = st.favOn;
     var wasEventFav = st.eventFavOn;
+    var wasCharaView = st.favOn || st.stashOn;
     st.favOn = false;
+    st.stashOn = false;
     st.eventFavOn = false;
     closePicker(st);
     unwrapAll(st);
@@ -1117,6 +1395,8 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
     st.scene = null;
     st.picker = null;
     st.fav = null;
+    st.stash = null;
+    st.rarityBtn = null;
     st.eventFav = null;
     st.weapon = null;
     st.favBtn = null;
@@ -1133,8 +1413,15 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
       sc.event_page_max = Math.max(1, Math.ceil(sc.event_card.length / 18));
       sc.event_page = Math.min(Math.max(1, sc.event_page || 1), sc.event_page_max);
     }
-    // 格線還停在「只有最愛」或我們排的武器順序：場景還在就照原版重畫回來。
-    if (wasFav || weaponTab || (wasEventFav && sc.category === "event")) redraw(sc);
+    // 格線還停在我們濾過的樣子（最愛、庫藏、L/R）或我們排的武器順序：場景還在就照
+    // 原版重畫回來。庫藏的角色與 L/R 平常就是濾掉的，不只開著鈕的時候。
+    var charaTab = sc.category === "chara" && (wasCharaView || charaFiltered(st));
+    if (charaTab || weaponTab || (wasEventFav && sc.category === "event")) redraw(sc);
+  }
+
+  /** 不開任何鈕，Character 格線也跟原版不一樣嗎（有庫藏的角色、或 L/R 只看一種）。 */
+  function charaFiltered(st) {
+    return st.state.rarity !== "all" || st.state.stashCharas.length > 0;
   }
 
   /** 原版只在 chara 分頁畫「抽出」；我們的鈕跟著它出現／消失。 */
@@ -1154,13 +1441,16 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
       if (st.scene !== sc || !alive(st.anchor)) {
         detach(st);
         mount(st, sc);
-        // 裝上時已經停在 Equipment：照我們的順序重畫一次。
-        if (sc.category === "weapon") redraw(sc);
+        // 裝上時已經停在 Equipment：照我們的順序重畫一次。Character 也一樣
+        // （剛進 Edit 時原版已經畫好了，庫藏的角色還在上面）。
+        if (sc.category === "weapon" || (sc.category === "chara" && charaFiltered(st))) redraw(sc);
       }
       var tab = onCharaTab(sc);
       if (!tab && st.overlay) closePicker(st);
       if (st.picker) { st.picker.base.setVisible(tab); st.picker.text.setVisible(tab); }
-      if (st.fav) { st.fav.base.setVisible(tab); st.fav.text.setVisible(tab); }
+      [st.fav, st.stash, st.rarityBtn].forEach(function (b) {
+        if (b) { b.base.setVisible(tab); b.text.setVisible(tab); }
+      });
       var eventTab = sc.category === "event";
       if (st.eventFav) { st.eventFav.base.setVisible(eventTab); st.eventFav.text.setVisible(eventTab); }
       var weaponTab = sc.category === "weapon";
@@ -1176,6 +1466,8 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
   function normalize(s) {
     if (!Array.isArray(s.hiddenWeapons)) s.hiddenWeapons = [];
     if (!Array.isArray(s.favoriteEvents)) s.favoriteEvents = [];
+    if (!Array.isArray(s.stashCharas)) s.stashCharas = [];
+    if (s.rarity !== "L" && s.rarity !== "R") s.rarity = "all";
     return s;
   }
 
@@ -1199,6 +1491,11 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
     picker: null,
     fav: null,
     favOn: false,
+    stash: null,
+    stashOn: false,
+    rarityBtn: null,
+    rows: null,
+    rowsOf: null,
     eventFav: null,
     eventFavOn: false,
     weapon: null,
@@ -1217,13 +1514,17 @@ export function buildCharaPickerPatchScript(options: CharaPickerPatchOptions): s
       var favChanged = JSON.stringify(next.favorites) !== JSON.stringify(st.state.favorites);
       var hiddenChanged = JSON.stringify(next.hiddenWeapons) !== JSON.stringify(st.state.hiddenWeapons);
       var eventChanged = JSON.stringify(next.favoriteEvents) !== JSON.stringify(st.state.favoriteEvents);
+      var charaChanged = JSON.stringify(next.stashCharas) !== JSON.stringify(st.state.stashCharas) ||
+        next.rarity !== st.state.rarity;
       st.state = next;
       var sc = st.scene;
       if (remount) detach(st);
       // 清單被別處改了（雲端同步、存不進去被扳回）：正在用它篩的格線跟著換。
+      else if (sc && charaChanged && sc.category === "chara") { paintRarity(st); refreshView(st, sc); }
       else if (sc && ((favChanged && st.favOn) ||
         (hiddenChanged && st.weaponOn && sc.category === "weapon") ||
         (eventChanged && st.eventFavOn && sc.category === "event"))) redraw(sc);
+      else if (sc && charaChanged) paintRarity(st);
       tick();
     }
   };

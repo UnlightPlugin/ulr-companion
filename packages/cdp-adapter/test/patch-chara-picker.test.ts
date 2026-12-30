@@ -21,8 +21,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildCharaPickerPatchScript,
   buildCharaPickerStateExpression,
+  CHARA_NUM_SNIPPET,
   CHARA_PICKER_STATUS_EXPRESSION,
   CHARA_PICKER_UNINSTALL_EXPRESSION,
+  CHARA_VIEW_SNIPPET,
   isCharaPickerMode,
   isCharaPickerReport,
   parseCharaPickerStatus,
@@ -160,6 +162,74 @@ describe("WEAPON_VIEW_SNIPPET", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Character 格線的過濾（[Favorite]、[Stash]、[L/R]）
+// ---------------------------------------------------------------------------
+
+interface CharaRow {
+  id: number;
+  chara: string;
+  kind: number;
+  rarity: number;
+}
+
+// eslint-disable-next-line no-new-func
+const charaView = new Function(
+  `${CHARA_NUM_SNIPPET}; ${CHARA_VIEW_SNIPPET}; return ulrCharaView;`,
+)() as (
+  list: { card_id: number }[],
+  rows: Record<number, CharaRow>,
+  opt: {
+    fav: number[] | null;
+    rarity: string;
+    stash: number[];
+    stashOn: boolean;
+    picked: string[];
+  },
+) => { card_id: number }[];
+
+describe("ulrCharaView", () => {
+  // 艾伯 L1(1)、R1(6)；艾依查庫 L1(11)、R1(16)；cc017 L1(171)；怪物 500
+  const ROWS: Record<number, CharaRow> = {
+    1: { id: 1, chara: "cc001", kind: 0, rarity: 5 },
+    6: { id: 6, chara: "cc001", kind: 0, rarity: 6 },
+    11: { id: 11, chara: "cc002", kind: 0, rarity: 5 },
+    16: { id: 16, chara: "cc002", kind: 0, rarity: 6 },
+    171: { id: 171, chara: "cc017", kind: 0, rarity: 5 },
+    500: { id: 500, chara: "mc001", kind: 1, rarity: 2 },
+  };
+  const LIST = [1, 6, 11, 16, 171, 500, 999].map((card_id) => ({ card_id, quantity: 1 }));
+  const base = { fav: null, rarity: "all", stash: [], stashOn: false, picked: [] };
+
+  it("什麼都沒開：原樣", () => {
+    expect(ids(charaView(LIST, ROWS, base))).toEqual([1, 6, 11, 16, 171, 500, 999]);
+  });
+
+  it("L/R：只管角色卡（怪物、查不到的不動）", () => {
+    expect(ids(charaView(LIST, ROWS, { ...base, rarity: "L" }))).toEqual([1, 11, 171, 500, 999]);
+    expect(ids(charaView(LIST, ROWS, { ...base, rarity: "R" }))).toEqual([6, 16, 500, 999]);
+  });
+
+  it("庫藏：平常拿掉（角色編號 17 = cc017）；[Stash] 開著只留它們", () => {
+    const opt = { ...base, stash: [2, 17] };
+    expect(ids(charaView(LIST, ROWS, opt))).toEqual([1, 6, 500, 999]);
+    expect(ids(charaView(LIST, ROWS, { ...opt, stashOn: true }))).toEqual([11, 16, 171]);
+    expect(ids(charaView(LIST, ROWS, { ...opt, stashOn: true, rarity: "R" }))).toEqual([16]);
+  });
+
+  it("原版「抽出」明白勾了庫藏的角色：照樣畫", () => {
+    expect(
+      ids(charaView(LIST, ROWS, { ...base, stash: [2], picked: ["cc002"] })).filter((i) => i < 20),
+    ).toEqual([1, 6, 11, 16]);
+  });
+
+  it("[Favorite]：只留最愛，庫藏角色的最愛也不畫", () => {
+    expect(ids(charaView(LIST, ROWS, { ...base, fav: [6, 16, 171], stash: [17] }))).toEqual([
+      6, 16,
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 回報與狀態
 // ---------------------------------------------------------------------------
 
@@ -174,6 +244,15 @@ describe("回報與狀態", () => {
     expect(isCharaPickerReport({ type: "card-favorite", card: 776 })).toBe(false);
     expect(isCharaPickerReport({ type: "card-favorite", card: "cc001", on: true })).toBe(false);
     expect(isCharaPickerReport({ type: "cost-toggle", enabled: true })).toBe(false);
+  });
+
+  it("庫藏與 L/R 的回報", () => {
+    expect(isCharaPickerReport({ type: "chara-stash", chara: 17, on: true })).toBe(true);
+    expect(isCharaPickerReport({ type: "chara-stash", chara: "cc017", on: true })).toBe(false);
+    expect(isCharaPickerReport({ type: "chara-stash", chara: 0, on: false })).toBe(false);
+    for (const r of ["all", "L", "R"])
+      expect(isCharaPickerReport({ type: "chara-rarity", rarity: r })).toBe(true);
+    expect(isCharaPickerReport({ type: "chara-rarity", rarity: "LR" })).toBe(false);
   });
 
   it("模式只收那七種", () => {
@@ -311,6 +390,8 @@ const CHARA_CARDS = [
   })),
   { id: 11, chara: "cc002", kind: 0, level: 1, rarity: 5, filename: "cc002_01" },
   { id: 12, chara: "cc002", kind: 0, level: 2, rarity: 5, filename: "cc002_02" },
+  // R1 艾依查庫：預設不在手上（L/R 的測試才給）
+  { id: 13, chara: "cc002", kind: 0, level: 1, rarity: 6, filename: "cc002_r01" },
   // 手上一張都沒有的角色：一覽不畫
   { id: 21, chara: "cc003", kind: 0, level: 1, rarity: 5, filename: "cc003_01" },
   { id: 500, chara: "mc001", kind: 1, level: 1, rarity: 2, filename: "mc001_01" },
@@ -938,6 +1019,119 @@ describe("Event：[Favorite] 與「最愛卡片」", () => {
     );
     picker(window).eventFav!.base.emit("pointerup");
     expect(edit.eventDrawn).toEqual([]);
+  });
+});
+
+describe("Character：[Stash]（庫藏）與 [L/R]", () => {
+  const RIGHT = { rightButtonReleased: () => true };
+  interface RowBtn {
+    base: FakeObject;
+    text: FakeText;
+  }
+  function row(window: FakeWindow): {
+    fav: RowBtn | null;
+    stash: RowBtn | null;
+    rarityBtn: RowBtn | null;
+    stashOn: boolean;
+    favOn: boolean;
+    overlay: { tiles: FakeObject[] } | null;
+    picker: { base: FakeObject } | null;
+  } {
+    return window["__ulrCharaPicker"] as never;
+  }
+  const drawn = (edit: FakeScene): number[] => edit.chara_card.map((c) => c.card_id);
+
+  it("「Page」右邊一排三顆：Favorite 縮短、Stash、L/R，右緣不碰 ◀（224）", () => {
+    const { window } = makeGame();
+    install(window);
+    const r = row(window);
+    // 假「Page」右緣 68 → 從 76 排：56 ＋ 4 ＋ 44 ＋ 4 ＋ 36
+    expect([r.fav!.base.x, r.stash!.base.x, r.rarityBtn!.base.x]).toEqual([104, 158, 202]);
+    expect([r.fav!.text.text, r.stash!.text.text, r.rarityBtn!.text.text]).toEqual([
+      "Favorite",
+      "Stash",
+      "L/R",
+    ]);
+    expect(r.rarityBtn!.base.x + 18).toBeLessThanOrEqual(224);
+  });
+
+  it("一覽裡右鍵 = 收進庫藏：回報角色編號、格線與一覽都不畫它，一覽不收", () => {
+    const { window, edit, reports } = makeGame();
+    install(window);
+    row(window).picker!.base.emit("pointerup");
+    row(window).overlay!.tiles[2]!.emit("pointerup", RIGHT); // cc002
+    expect(reports).toContainEqual({ type: "chara-stash", chara: 2, on: true });
+    expect(drawn(edit)).toEqual([4]);
+    expect(row(window).overlay).not.toBeNull();
+    expect(row(window).overlay!.tiles).toHaveLength(2); // 只剩 cc001（卡＋框）
+    expect(edit.chara_filter).toEqual([]); // 右鍵不是勾選
+  });
+
+  it("進 Edit 就把庫藏的角色濾掉；[Stash] 只看庫藏、跟 [Favorite] 二選一；拆掉放回來", () => {
+    const { window, edit, reports } = makeGame();
+    install(window, { stashCharas: [2], favorites: [4, 11] });
+    expect(drawn(edit)).toEqual([4]);
+
+    row(window).stash!.base.emit("pointerup");
+    expect(row(window).stashOn).toBe(true);
+    expect(drawn(edit)).toEqual([11, 12]);
+
+    // 一覽只列庫藏的；右鍵拿出來
+    row(window).picker!.base.emit("pointerup");
+    expect(row(window).overlay!.tiles).toHaveLength(2);
+    row(window).overlay!.tiles[0]!.emit("pointerup", RIGHT);
+    expect(reports).toContainEqual({ type: "chara-stash", chara: 2, on: false });
+    expect(drawn(edit)).toEqual([]);
+
+    row(window).fav!.base.emit("pointerup");
+    expect(row(window).stashOn).toBe(false);
+    expect(row(window).favOn).toBe(true);
+    expect(drawn(edit)).toEqual([4, 11]);
+
+    run(window, CHARA_PICKER_UNINSTALL_EXPRESSION);
+    expect(drawn(edit)).toEqual([4, 11, 12]);
+  });
+
+  it("[L/R]：全部 → L → R → 全部，每次回報；格線與一覽跟著濾", () => {
+    const { window, edit, reports } = makeGame();
+    const mine = [...OWNED_CARDS, { card_id: 13, quantity: 1 }];
+    edit.registry = { get: (k: string) => (k === "chara_card" ? mine : undefined) };
+    install(window);
+    const btn = (): RowBtn => row(window).rarityBtn!;
+
+    btn().base.emit("pointerup");
+    expect(reports).toContainEqual({ type: "chara-rarity", rarity: "L" });
+    expect(btn().text.text).toBe("L");
+    expect(drawn(edit)).toEqual([4, 11, 12]);
+
+    btn().base.emit("pointerup");
+    expect(btn().text.text).toBe("R");
+    expect(drawn(edit)).toEqual([13]);
+    row(window).picker!.base.emit("pointerup");
+    expect(row(window).overlay!.tiles).toHaveLength(2); // 只有 cc002 有 R 卡
+
+    btn().base.emit("pointerup");
+    expect(reports).toContainEqual({ type: "chara-rarity", rarity: "all" });
+    expect(btn().text.text).toBe("L/R");
+    expect(drawn(edit)).toEqual([4, 11, 12, 13]);
+    expect(row(window).overlay!.tiles).toHaveLength(4);
+  });
+
+  it("托盤推來的 L/R 與庫藏（記住的偏好、雲端同步）：照著畫", () => {
+    const { window, edit } = makeGame();
+    install(window, { rarity: "R" });
+    expect(row(window).rarityBtn!.text.text).toBe("R");
+    expect(drawn(edit)).toEqual([]);
+    run(window, buildCharaPickerStateExpression(stateOf({ stashCharas: [1] })));
+    expect(row(window).rarityBtn!.text.text).toBe("L/R");
+    expect(drawn(edit)).toEqual([11, 12]);
+  });
+
+  it("庫藏存不進去（favoritesReady: false）：沒有 Favorite／Stash，L/R 照樣有", () => {
+    const { window } = makeGame();
+    install(window, { favoritesReady: false });
+    expect(row(window).stash).toBeNull();
+    expect(row(window).rarityBtn).not.toBeNull();
   });
 });
 

@@ -30,6 +30,7 @@ import {
   isBonusItemOrder,
   isBonusItemPlace,
   isCharaPickerMode,
+  isCharaRarityView,
   isQuestPanelMode,
   isRaidRewardMode,
   isRenderMode,
@@ -44,6 +45,7 @@ import type {
   BonusItemOrder,
   BonusItemPlace,
   CharaPickerMode,
+  CharaRarityView,
   DisplayState,
   QuestPanelMode,
   RaidDiscoverAction,
@@ -346,6 +348,11 @@ export interface Profile {
    * 最愛卡片**不在這裡** —— 那個跟著帳號走、跟牌組一起上雲（`DeckLibrary.favorites`）。
    */
   charaPicker: CharaPickerMode;
+  /**
+   * 牌組編輯 Character 分頁的 [L/R] 鈕：`all` 都畫、`L` 只畫 L 卡、`R` 只畫 R 卡。
+   * 玩家 2026-12-17：「偏好會記住」—— 在遊戲裡按一下就存到這裡。舊設定檔沒有 → `all`。
+   */
+  charaRarity: CharaRarityView;
   /**
    * 渦擊破結算的 OK 面板怎麼演：`all` 官方原樣一頁一頁按、`once` 一張摘要
    * 一顆 OK、`none` 不演（記錄檔照記）。預設 `once`。
@@ -724,6 +731,8 @@ export function normalizeProfile(raw: unknown): Profile | null {
     deckMode: isDeckMode(r["deckMode"]) ? r["deckMode"] : DEFAULT_DECK_MODE,
     // 舊設定檔沒有這一欄 → L5（玩家訂的預設）。
     charaPicker: isCharaPickerMode(r["charaPicker"]) ? r["charaPicker"] : DEFAULT_CHARA_PICKER_MODE,
+    // 舊設定檔沒有這一欄 → 都畫。
+    charaRarity: isCharaRarityView(r["charaRarity"]) ? r["charaRarity"] : "all",
     // 舊設定檔沒有這一欄 → once（一張摘要）。
     raidRewardMode: isRaidRewardMode(r["raidRewardMode"])
       ? r["raidRewardMode"]
@@ -853,6 +862,7 @@ export function defaultProfile(kind: ClientKind = "desktop"): Profile {
     deckCloudSync: true,
     deckMode: DEFAULT_DECK_MODE,
     charaPicker: DEFAULT_CHARA_PICKER_MODE,
+    charaRarity: "all",
     raidRewardMode: DEFAULT_RAID_REWARD_MODE,
     raidShare: true,
     raidTeamShare: true,

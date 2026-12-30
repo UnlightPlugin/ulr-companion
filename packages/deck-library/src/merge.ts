@@ -44,6 +44,7 @@ import {
   type FavoriteEvents,
   type HiddenWeapons,
   type RoomKind,
+  type StashCharas,
   type Tombstone,
   ROOM_KINDS,
   emptyLibrary,
@@ -57,6 +58,7 @@ import {
  * 讓新版下一輪再推一次（沒有這欄的那一邊不參與比較），不會把最愛清掉。
  * `hiddenWeapons`（隱藏的裝備）、`favoriteEvents`（最愛的事件卡）同一天加的，同一套規則。
  * `lobbyStand`（首頁立繪）2026-10-02 加的，也是同一套。
+ * `stashCharas`（庫藏的角色）2026-12-17 加的，也是同一套。
  */
 export interface SyncDocument {
   version: 2;
@@ -65,6 +67,7 @@ export interface SyncDocument {
   favorites?: FavoriteCards;
   hiddenWeapons?: HiddenWeapons;
   favoriteEvents?: FavoriteEvents;
+  stashCharas?: StashCharas;
   lobbyStand?: LobbyStand;
 }
 
@@ -84,6 +87,7 @@ export function toSyncDocument(library: DeckLibrary): SyncDocument {
   if (library.favoriteEvents !== undefined) {
     doc.favoriteEvents = copyFavorites(library.favoriteEvents);
   }
+  if (library.stashCharas !== undefined) doc.stashCharas = copyFavorites(library.stashCharas);
   if (library.lobbyStand !== undefined) doc.lobbyStand = copyLobbyStand(library.lobbyStand);
   return doc;
 }
@@ -115,6 +119,7 @@ export function libraryFromSyncDocument(doc: SyncDocument, account: string): Dec
   if (doc.favorites !== undefined) lib.favorites = copyFavorites(doc.favorites);
   if (doc.hiddenWeapons !== undefined) lib.hiddenWeapons = copyFavorites(doc.hiddenWeapons);
   if (doc.favoriteEvents !== undefined) lib.favoriteEvents = copyFavorites(doc.favoriteEvents);
+  if (doc.stashCharas !== undefined) lib.stashCharas = copyFavorites(doc.stashCharas);
   if (doc.lobbyStand !== undefined) lib.lobbyStand = copyLobbyStand(doc.lobbyStand);
   return lib;
 }
@@ -253,6 +258,10 @@ export function mergeLibraries(local: DeckLibrary, remote: SyncDocument | null):
   const favoriteEvents = newerFavorites(local.favoriteEvents, remoteLib.favoriteEvents);
   if (favoriteEvents === undefined) delete merged.favoriteEvents;
   else merged.favoriteEvents = favoriteEvents;
+  // 6b. 庫藏的角色：同一套
+  const stash = newerFavorites(local.stashCharas, remoteLib.stashCharas);
+  if (stash === undefined) delete merged.stashCharas;
+  else merged.stashCharas = stash;
   // 7. 首頁立繪：同一套
   const stand = newerLobbyStand(local.lobbyStand, remoteLib.lobbyStand);
   if (stand === undefined) delete merged.lobbyStand;
@@ -266,6 +275,7 @@ export function mergeLibraries(local: DeckLibrary, remote: SyncDocument | null):
       ? document.favorites !== undefined ||
         document.hiddenWeapons !== undefined ||
         document.favoriteEvents !== undefined ||
+        document.stashCharas !== undefined ||
         document.lobbyStand !== undefined ||
         ROOM_KINDS.some(
           (room) => document.collections[room].length > 0 || document.tombstones[room].length > 0,

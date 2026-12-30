@@ -19,6 +19,8 @@ import {
   setFavoriteCard,
   setFavoriteEvent,
   setHiddenWeapon,
+  setStashChara,
+  stashCharas,
 } from "../src/library.js";
 import { mergeLibraries, parseSyncDocument, toSyncDocument } from "../src/merge.js";
 import { parseLibrary, serializeLibrary } from "../src/serialize.js";
@@ -240,5 +242,54 @@ describe("favoriteEvents", () => {
     expect(favoriteEvents(absorbLibrary(emptyLibrary("22222222"), src).library)).toEqual([3]);
     const mine = setFavoriteEvent(emptyLibrary("22222222"), 44, true, T1);
     expect(favoriteEvents(absorbLibrary(mine, src).library)).toEqual([44]);
+  });
+});
+
+describe("stashCharas（庫藏的角色）", () => {
+  it("加入／移出、沒變回同一個物件；存的是角色編號，不碰卡片最愛", () => {
+    let lib = setFavoriteCard(emptyLibrary("4858c81f"), 17, true, T0);
+    lib = setStashChara(lib, 17, true, T1);
+    expect(stashCharas(lib)).toEqual([17]);
+    expect(favoriteCards(lib)).toEqual([17]);
+    expect(setStashChara(lib, 17, true, T1)).toBe(lib);
+    lib = setStashChara(lib, 17, false, T1);
+    expect(stashCharas(lib)).toEqual([]);
+  });
+
+  it("存檔讀回來還在；舊存檔沒有這一欄就是沒設過", () => {
+    const lib = setStashChara(emptyLibrary("4858c81f"), 2, true, T0);
+    const back = parseLibrary(serializeLibrary(lib), "00000000").library;
+    expect(back.stashCharas).toEqual({ cards: [2], updatedAt: T0.toISOString() });
+    const old = parseLibrary(serializeLibrary(emptyLibrary("4858c81f")), "00000000").library;
+    expect(old.stashCharas).toBeUndefined();
+  });
+
+  it("上雲：雲端較新拿雲端的、本地較新推上去；舊版文件沒有這欄也要推", () => {
+    const local = setStashChara(emptyLibrary("4858c81f"), 2, true, T0);
+    const remote = toSyncDocument(setStashChara(emptyLibrary("4858c81f"), 17, true, T1));
+    const pulled = mergeLibraries(local, remote);
+    expect(stashCharas(pulled.library)).toEqual([17]);
+    expect(pulled.remoteChanged).toBe(false);
+
+    const old = mergeLibraries(local, toSyncDocument(emptyLibrary("4858c81f")));
+    expect(old.document.stashCharas?.cards).toEqual([2]);
+    expect(old.remoteChanged).toBe(true);
+
+    expect(mergeLibraries(local, null).remoteChanged).toBe(true);
+    const again = mergeLibraries(pulled.library, pulled.document);
+    expect(again.localChanged || again.remoteChanged).toBe(false);
+  });
+
+  it("網路上收來的怪值丟掉；absorbLibrary 這份還沒設過才接過來", () => {
+    const raw = {
+      version: 2,
+      collections: {},
+      stashCharas: { cards: [2, 2, "cc017", -1], updatedAt: "x" },
+    };
+    expect(parseSyncDocument(raw)?.stashCharas?.cards).toEqual([2]);
+    const src = setStashChara(emptyLibrary("11111111"), 2, true, T0);
+    expect(stashCharas(absorbLibrary(emptyLibrary("22222222"), src).library)).toEqual([2]);
+    const mine = setStashChara(emptyLibrary("22222222"), 17, true, T1);
+    expect(stashCharas(absorbLibrary(mine, src).library)).toEqual([17]);
   });
 });

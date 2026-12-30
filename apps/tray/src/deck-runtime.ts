@@ -48,6 +48,8 @@ import {
   setLobbyStandSets,
   setLobbyStandSkillVoice,
   setLobbyStandUi,
+  setStashChara,
+  stashCharas,
   stockTable,
   substituteCharas,
   withDeckContent,
@@ -628,6 +630,8 @@ export function pushCharaPicker(): void {
     favorites: deck === null ? [] : favoriteCards(deck.library),
     hiddenWeapons: deck === null ? [] : hiddenWeapons(deck.library),
     favoriteEvents: deck === null ? [] : favoriteEvents(deck.library),
+    stashCharas: deck === null ? [] : stashCharas(deck.library),
+    rarity: ctx.profile.charaRarity,
     favoritesReady: deck !== null,
   };
   const text = JSON.stringify(state);
@@ -642,14 +646,18 @@ export function pushCharaPicker(): void {
  */
 function onCharaPicker(report: CharaPickerReport): void {
   if (report.type === "chara-picker-error") return;
-  if (deck !== null) {
-    const toggle =
-      report.type === "card-favorite"
-        ? setFavoriteCard
-        : report.type === "event-favorite"
-          ? setFavoriteEvent
-          : setHiddenWeapon;
-    const library = toggle(deck.library, report.card, report.on);
+  if (report.type === "chara-rarity") {
+    // [L/R] 是這台電腦的偏好（設定檔），不進牌組庫、不上雲。
+    if (report.rarity !== ctx.profile.charaRarity) ctx.patchProfile({ charaRarity: report.rarity });
+  } else if (deck !== null) {
+    const library =
+      report.type === "chara-stash"
+        ? setStashChara(deck.library, report.chara, report.on)
+        : (report.type === "card-favorite"
+            ? setFavoriteCard
+            : report.type === "event-favorite"
+              ? setFavoriteEvent
+              : setHiddenWeapon)(deck.library, report.card, report.on);
     if (library !== deck.library) {
       deck = { ...deck, library };
       saveDeckLibrary();

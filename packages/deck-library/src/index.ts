@@ -34,6 +34,7 @@ export type {
   RaidBoss,
   RoomCostDisplay,
   RoomKind,
+  StashCharas,
   Tombstone,
 } from "./types.js";
 
@@ -71,6 +72,8 @@ export {
   setFavoriteEvent,
   setHiddenWeapon,
   setSelected,
+  setStashChara,
+  stashCharas,
   swapDecks,
   updateDeckContent,
   upsertDeck,

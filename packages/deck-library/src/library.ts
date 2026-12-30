@@ -370,9 +370,27 @@ export function favoriteEvents(library: DeckLibrary): number[] {
   return [...(library.favoriteEvents?.cards ?? [])];
 }
 
+/**
+ * 把一個角色收進／拿出庫藏（牌組編輯 [Chara] 一覽右鍵）。`chara` 是角色編號
+ * （`cc017` → 17）。規則跟 {@link setFavoriteCard} 一樣：沒變就回同一個物件。
+ */
+export function setStashChara(
+  library: DeckLibrary,
+  chara: number,
+  on: boolean,
+  now: Date = new Date(),
+): DeckLibrary {
+  return toggleCardList(library, "stashCharas", chara, on, now);
+}
+
+/** 庫藏的角色編號，沒設過是空陣列。 */
+export function stashCharas(library: DeckLibrary): number[] {
+  return [...(library.stashCharas?.cards ?? [])];
+}
+
 function toggleCardList(
   library: DeckLibrary,
-  field: "favorites" | "hiddenWeapons" | "favoriteEvents",
+  field: "favorites" | "hiddenWeapons" | "favoriteEvents" | "stashCharas",
   card: number,
   on: boolean,
   now: Date,
@@ -449,6 +467,12 @@ export function absorbLibrary(
     out.favoriteEvents = {
       cards: [...source.favoriteEvents.cards],
       updatedAt: source.favoriteEvents.updatedAt,
+    };
+  }
+  if (out.stashCharas === undefined && source.stashCharas !== undefined) {
+    out.stashCharas = {
+      cards: [...source.stashCharas.cards],
+      updatedAt: source.stashCharas.updatedAt,
     };
   }
   if (out.lobbyStand === undefined && source.lobbyStand !== undefined) {

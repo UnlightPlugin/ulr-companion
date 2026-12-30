@@ -3154,6 +3154,7 @@ export class ArbiterEngine {
       favorites: [...state.favorites],
       hiddenWeapons: [...state.hiddenWeapons],
       favoriteEvents: [...state.favoriteEvents],
+      stashCharas: [...(state.stashCharas ?? [])],
     };
     void this.#syncCharaPicker();
   }
