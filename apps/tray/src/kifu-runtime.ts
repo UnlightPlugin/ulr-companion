@@ -25,8 +25,10 @@ import { BrowserWindow } from "electron";
 import type { IpcMain } from "electron";
 import {
   buildViewerData,
+  kifuDuration,
   KifuFileStore,
   PUBLIC_DECKS,
+  type KifuDuration,
   type KifuRecord,
   type KifuViewerData,
 } from "@ulr/kifu";
@@ -47,6 +49,8 @@ export function kifuStore(): KifuFileStore {
 export interface KifuListItem {
   file: string;
   startedAt: number;
+  /** 這場打了多久；開場沒錄到的是 null */
+  duration: KifuDuration | null;
   rule: string | null;
   stage: string | null;
   stageName: string | null;
@@ -130,6 +134,7 @@ function summarize(file: string, rec: KifuRecord, bytes: number): KifuListItem {
   return {
     file,
     startedAt: rec.start?.startedAt ?? 0,
+    duration: kifuDuration(rec),
     rule: meta?.rule ?? null,
     stage: meta?.stage ?? null,
     stageName: meta?.stage ? (PUBLIC_DECKS[meta.stage]?.name ?? null) : null,

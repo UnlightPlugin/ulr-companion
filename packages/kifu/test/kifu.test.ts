@@ -18,6 +18,7 @@ import {
   canonicalJson,
   extOf,
   isGeneratedTextureKey,
+  kifuDuration,
   KifuFileStore,
   KifuSnapshotCache,
   kifuFileName,
@@ -80,6 +81,38 @@ describe("檔案格式", () => {
     const rec = parseKifuText([start, start, b0, b0, b1, b1].join("\n"));
     expect(rec.events.map((e) => e[2])).toEqual(["a", "b"]);
     expect(rec.gaps).toEqual([]);
+  });
+
+  describe("用時", () => {
+    const start = (over: Partial<KifuMeta> = {}) => ({
+      t: "start",
+      format: 1,
+      key: "k1",
+      startedAt: 1000,
+      meta: meta(over),
+    });
+    const evs = (...ev: unknown[]) => ({ t: "ev", seq: 0, ev });
+    const end = { t: "end", endedAt: 99_000, reason: "scene-shutdown" };
+    const took = (...lines: object[]) =>
+      kifuDuration(parseKifuText(lines.map((l) => JSON.stringify(l)).join("\n")));
+
+    it("算到分出勝負為止，停在結算畫面的不算", () => {
+      const ev = evs([2000, "in", "a", []], [61_000, "in", "result", [{ result: "win" }]]);
+      expect(took(start(), ev, end)).toEqual({ ms: 60_000, complete: true });
+    });
+
+    it("沒有結果：用收尾時刻，再沒有就用最後一則事件，標成不完整", () => {
+      const ev = evs([2000, "in", "a", []], [31_000, "in", "b", []]);
+      expect(took(start(), ev, end)).toEqual({ ms: 98_000, complete: false });
+      expect(took(start(), ev)).toEqual({ ms: 30_000, complete: false });
+    });
+
+    it("中途才接上的標成不完整；開場沒錄到的是 null", () => {
+      const ev = evs([61_000, "in", "result", [{ result: "win" }]]);
+      expect(took(start({ partial: true }), ev)).toEqual({ ms: 60_000, complete: false });
+      expect(took({ t: "orphan", key: "k1", at: 5 }, ev, end)).toBeNull();
+      expect(took(start())).toBeNull();
+    });
   });
 
   it("檔名照時間排、不帶奇怪字元", () => {

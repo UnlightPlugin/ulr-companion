@@ -39,6 +39,14 @@ function kifuWhen(ms) {
   return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** 打了多久：分:秒；沒從頭錄到分出勝負的加「＋」（實際更久） */
+function kifuTook(d) {
+  if (!d) return "—";
+  const s = Math.round(d.ms / 1000);
+  const t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return d.complete ? t : `<span title="沒有從頭錄到分出勝負，實際更久">${t}＋</span>`;
+}
+
 PAGES["battle/replay"] = () => {
   const on = snap?.profile.kifuRecord !== false;
   const toggle = `<div class="card">
@@ -62,7 +70,7 @@ PAGES["battle/replay"] = () => {
     list = `<div class="card"><div class="hint" style="margin-top:0">還沒有牌譜 —— 打一場就會出現在這裡。</div></div>`;
   else
     list = `<div class="card"><table class="kifu-list">
-      <thead><tr><th>時間</th><th>模式</th><th>地點</th><th>對手</th><th>回合</th><th>結果</th><th></th></tr></thead>
+      <thead><tr><th>時間</th><th>模式</th><th>地點</th><th>對手</th><th>回合</th><th>用時</th><th>結果</th><th></th></tr></thead>
       <tbody>${items
         .map(
           (k) => `<tr>
@@ -71,6 +79,7 @@ PAGES["battle/replay"] = () => {
             <td>${esc(k.stageName ?? k.stage ?? "?")}</td>
             <td>${esc(k.opponent ?? "—")}</td>
             <td>${k.turns ?? "—"}${k.partial ? `<span class="dim" title="中途才開始錄">＊</span>` : ""}</td>
+            <td>${kifuTook(k.duration)}</td>
             <td>${esc(KIFU_RESULTS[k.result] ?? (k.result ? k.result : "—"))}</td>
             <td><button data-kifuplay="${esc(k.file)}" ${k.snapshot ? "" : 'title="這場沒有版本快照，只能看文字"'}>播放</button>
               <button data-kifuingame="${esc(k.file)}" ${snap?.status?.connected ? "" : "disabled"}

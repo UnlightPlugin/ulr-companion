@@ -6,7 +6,7 @@
  */
 
 import { countDeck } from "./counter.js";
-import type { KifuTextureEntry } from "./format.js";
+import { kifuDuration, type KifuDuration, type KifuTextureEntry } from "./format.js";
 import { PUBLIC_DECKS, type PublicDeck } from "./public-decks.js";
 import { mergePerspectives } from "./merge.js";
 import { buildReplay, type Replay } from "./replay.js";
@@ -22,6 +22,8 @@ export interface KifuViewerTexture {
 export interface KifuViewerData {
   file: string;
   replay: Replay;
+  /** 這場打了多久 */
+  duration: KifuDuration | null;
   textures: Record<string, KifuViewerTexture>;
   /** 當時的資料表（立繪原點、狀態名稱、技能名） */
   tables: Record<string, unknown>;
@@ -125,7 +127,17 @@ export function buildViewerData(
   const stage = meta.stage;
   const deck = stage !== null ? (PUBLIC_DECKS[stage] ?? null) : null;
   const check = stage !== null ? countDeck(stage, replay.observed, [], 0, 0) : null;
-  return { file, replay, textures, tables, fonts, warnings, deck, deckOk: check?.tableOk ?? false };
+  return {
+    file,
+    replay,
+    duration: kifuDuration(rec),
+    textures,
+    tables,
+    fonts,
+    warnings,
+    deck,
+    deckOk: check?.tableOk ?? false,
+  };
 }
 
 /**

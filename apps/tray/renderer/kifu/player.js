@@ -16,6 +16,11 @@
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
     );
   }
+  /** 打了多久：分:秒；沒從頭錄到分出勝負的加「＋」（實際更久） */
+  function took(d) {
+    const s = Math.round(d.ms / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${d.complete ? "" : "＋"}`;
+  }
   const steps = () => (data ? data.replay.steps : []);
 
   async function load(file) {
@@ -43,7 +48,8 @@
     const opp = data.replay.opp;
     const name = (s) => (m.players && m.players[s] && m.players[s].name) || s;
     $("kTitle").textContent =
-      `${RULES[m.rule] || m.rule || "戰鬥"}　${name(pov)} vs ${name(opp)}　地點 ${data.deck ? data.deck.name : m.stage}`;
+      `${RULES[m.rule] || m.rule || "戰鬥"}　${name(pov)} vs ${name(opp)}　地點 ${data.deck ? data.deck.name : m.stage}` +
+      (data.duration ? `　用時 ${took(data.duration)}` : "");
     $("kWarn").textContent = (data.warnings || []).join("；");
     $("kSeek").max = String(steps().length - 1);
     renderLog();

@@ -2,11 +2,13 @@ export {
   canonicalJson,
   isGeneratedTextureKey,
   KIFU_FILE_FORMAT,
+  kifuDuration,
   kifuFileName,
   parseKifuText,
   relativeAssetPath,
 } from "./format.js";
 export type {
+  KifuDuration,
   KifuEndLine,
   KifuEventsLine,
   KifuLine,

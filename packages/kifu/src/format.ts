@@ -140,6 +140,30 @@ export function parseKifuText(text: string, fallbackKey = ""): KifuRecord {
   return rec;
 }
 
+export interface KifuDuration {
+  ms: number;
+  /** 從開場錄到分出勝負。false＝中途才接上、或沒錄到結果，實際打得比 `ms` 久 */
+  complete: boolean;
+}
+
+/**
+ * 這場打了多久：進戰鬥場景 → 分出勝負（`result`）。
+ *
+ * 不用 `end.endedAt` 當終點：那是戰鬥場景收掉的時刻，會把停在結算畫面的時間也算進去。
+ * 沒有 `result` 的（斷線、重載、錄到一半關掉）才退回它，再沒有就用最後一則事件。
+ * 開場那行沒收到的不知道從什麼時候開始，回 null。
+ */
+export function kifuDuration(rec: KifuRecord): KifuDuration | null {
+  if (rec.start === null) return null;
+  const result = rec.events.find((e) => e[1] === "in" && e[2] === "result");
+  const until = result?.[0] ?? rec.end?.endedAt ?? rec.events.at(-1)?.[0];
+  if (until === undefined) return null;
+  return {
+    ms: Math.max(0, until - rec.start.startedAt),
+    complete: result !== undefined && !rec.start.meta.partial,
+  };
+}
+
 /** 牌譜檔名：`<開始時間>_<模式>_<座位>_<key>.jsonl`，照時間排就是照檔名排。 */
 export function kifuFileName(
   key: string,
