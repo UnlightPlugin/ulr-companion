@@ -65,7 +65,7 @@ import { embedJson } from "./embed.js";
 const FLAG = "__ulrKifu";
 
 /** 腳本版本。**改動注入腳本裡任何一行就 +1**，修 bug 也算。 */
-export const KIFU_SCRIPT_VERSION = 1;
+export const KIFU_SCRIPT_VERSION = 2;
 
 /** 牌譜格式版本（Node 落地的那份）。頁面送的欄位改了就 +1。 */
 export const KIFU_FORMAT_VERSION = 1;
@@ -210,12 +210,27 @@ export interface KifuEndReport {
   lastSeq: number;
 }
 
-export type KifuReport = KifuStartReport | KifuEventsReport | KifuEndReport;
+/** 戰鬥中出現了這些貼圖（Node 馬上來要，見 @ulr/kifu 的 live-capture）。不落地。 */
+export interface KifuTexturesReport {
+  type: "kifu-textures";
+  key: string;
+  /** 剛載入的（Phaser 的 addtexture） */
+  added: string[];
+  /** 畫面上第一次看到的（開場前就載好的共用圖） */
+  seen: string[];
+}
+
+export type KifuReport = KifuStartReport | KifuEventsReport | KifuTexturesReport | KifuEndReport;
 
 export function isKifuReport(value: unknown): value is KifuReport {
   const o = value as { type?: unknown; key?: unknown } | null;
   if (typeof value !== "object" || o === null || typeof o.key !== "string") return false;
-  return o.type === "kifu-start" || o.type === "kifu-events" || o.type === "kifu-end";
+  return (
+    o.type === "kifu-start" ||
+    o.type === "kifu-events" ||
+    o.type === "kifu-textures" ||
+    o.type === "kifu-end"
+  );
 }
 
 export interface KifuStatus {
@@ -397,7 +412,7 @@ export function buildKifuPatchScript(options: KifuPatchOptions): string {
     var turn = null;
     try { turn = m.turn_text && m.turn_text.text ? Number(m.turn_text.text) : null; } catch (e) {}
     var cur = {
-      key: newKey(side), sock: sock, room: room, seq: 0, buf: [], textures: {}, frames: {}, fonts: {},
+      key: newKey(side), sock: sock, room: room, seq: 0, buf: [], textures: {}, frames: {}, fonts: {}, added: {}, seen: {}, told: {},
       startedAt: Date.now(), started: false, startBuf: true,
     };
     cur.onAny = function (name) {
@@ -428,6 +443,7 @@ export function buildKifuPatchScript(options: KifuPatchOptions): string {
     sock.__ulrKifu = st;
     st.cur = cur;
     st.matches++;
+    try { watchTextures(cur); } catch (e) {}
 
     var oppDeck = rc["player" + opp + "_deck"];
     var hp = {};
@@ -490,6 +506,7 @@ export function buildKifuPatchScript(options: KifuPatchOptions): string {
           var tk = o.texture && o.texture.key;
           if (typeof tk === "string" && tk.indexOf("__") !== 0 && o.type !== "Text" && !UUID.test(tk)) {
             cur.textures[tk] = 1;
+            if (!cur.told[tk]) cur.seen[tk] = 1;
             var fn = o.frame && o.frame.name;
             if (fn !== undefined && fn !== null) (cur.frames[tk] || (cur.frames[tk] = {}))[String(fn)] = 1;
           }
@@ -505,7 +522,28 @@ export function buildKifuPatchScript(options: KifuPatchOptions): string {
     }
   }
 
+  /** 新出現的貼圖告訴 Node。開場那行送出去之後才送（Node 要先知道是哪一場）。 */
+  function flushTextures(cur) {
+    if (!cur || !cur.started) return;
+    var added = Object.keys(cur.added), seen = Object.keys(cur.seen).filter(function (k) { return !cur.added[k]; });
+    if (added.length + seen.length === 0) return;
+    cur.added = {}; cur.seen = {};
+    added.concat(seen).forEach(function (k) { cur.told[k] = 1; });
+    report({ type: "kifu-textures", key: cur.key, added: added, seen: seen });
+  }
+
+  /** 官方每載好一張圖 Phaser 就發 addtexture；特效每階段臨時載入、用完就卸，靠這個才來得及要。 */
+  function watchTextures(cur) {
+    var T = window.game && window.game.textures;
+    if (!T || typeof T.on !== "function") return;
+    cur.onTexture = function (key) {
+      if (typeof key === "string" && key.indexOf("__") !== 0 && !UUID.test(key)) cur.added[key] = 1;
+    };
+    T.on("addtexture", cur.onTexture);
+  }
+
   function detach(cur) {
+    try { if (cur.onTexture) window.game.textures.off("addtexture", cur.onTexture); } catch (e) {}
     try { if (cur.sock && typeof cur.sock.offAny === "function") cur.sock.offAny(cur.onAny); } catch (e) {}
     try {
       if (cur.sock && cur.sock.emit === cur.emitWrap) {
@@ -625,7 +663,7 @@ export function buildKifuPatchScript(options: KifuPatchOptions): string {
     if (!st.initHooked) { try { st.initHooked = hookProto(st); } catch (e) {} }
     tick(st);
   }, CFG.pollMs);
-  st.flushTimer = setInterval(function () { if (window[FLAG] === st) flush(st, st.cur); }, CFG.flushMs);
+  st.flushTimer = setInterval(function () { if (window[FLAG] === st) { flush(st, st.cur); flushTextures(st.cur); } }, CFG.flushMs);
   st.sweepTimer = setInterval(function () { if (window[FLAG] === st && st.cur) { try { sweepTextures(st.cur); } catch (e) {} } }, CFG.sweepMs);
   try { st.initHooked = hookProto(st); } catch (e) {}
   tick(st);
@@ -799,6 +837,65 @@ export function buildKifuTextureInfoExpression(
     }
     return JSON.stringify(out);
   } catch (e) { return JSON.stringify({ error: String((e && e.message) || e) }); }
+})()`;
+}
+
+/** 戰鬥中剛載入的圖超過這個就不要（編碼太久）。2048×2048 以內都收。 */
+export const KIFU_CAPTURE_MAX_PIXELS = 4_194_304;
+
+/**
+ * 戰鬥中要一張貼圖。跟 `buildKifuTextureInfoExpression` 同一種形狀，差在：
+ *
+ * - 編碼用 `toBlob`（Chromium 在背景執行緒編 WebP），不擋戰鬥畫面
+ * - 太大張回 `partial: true`、沒有來源圖：常駐的共用圖集打完再照用到的格匯出
+ *
+ * 一樣只讀遊戲記憶體裡解碼好的圖，不碰網路。貼圖還沒載入回 `null`。
+ */
+export function buildKifuCaptureTextureExpression(key: string, fresh: boolean): string {
+  return `(async function () {
+  var k = JSON.parse(${embedJson(key)});
+  var MAX = ${fresh ? KIFU_CAPTURE_MAX_PIXELS : KIFU_WHOLE_TEXTURE_MAX_PIXELS};
+  var T = window.game.textures;
+  if (!T.exists(k)) return "null";
+  var t = T.get(k), area = 0, j;
+  for (j = 0; j < t.source.length; j++) area += (t.source[j].width || 0) * (t.source[j].height || 0);
+  if (area > MAX) return JSON.stringify({ key: k, sources: [], frames: {}, partial: true });
+  var frames = {}, names = t.getFrameNames(true);
+  for (var n = 0; n < names.length; n++) {
+    var f = t.frames[names[n]];
+    if (f) frames[names[n]] = [f.sourceIndex, f.cutX, f.cutY, f.cutWidth, f.cutHeight, f.x, f.y, f.realWidth, f.realHeight, f.rotated ? 1 : 0];
+  }
+  // 等編碼的時候貼圖可能被卸掉：先全部畫到自己的畫布上，再一張一張編
+  var canvases = t.source.map(function (s) {
+    try {
+      var img = s.image || s.source;
+      if (!img || !s.width || !s.height) return null;
+      var c = document.createElement("canvas");
+      c.width = s.width; c.height = s.height;
+      c.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, s.width, s.height, 0, 0, s.width, s.height);
+      return c;
+    } catch (e) { return null; }
+  });
+  var item = { key: k, sources: [], frames: frames };
+  try {
+    var bf = window.game.cache.bitmapFont.get(k);
+    if (bf && bf.data) item.bitmapFont = bf.data;
+  } catch (e) {}
+  for (j = 0; j < canvases.length; j++) {
+    var c = canvases[j];
+    item.sources.push(c === null ? null : await new Promise(function (ok) {
+      try {
+        c.toBlob(function (blob) {
+          if (!blob) return ok(null);
+          var fr = new FileReader();
+          fr.onload = function () { ok(String(fr.result)); };
+          fr.onerror = function () { ok(null); };
+          fr.readAsDataURL(blob);
+        }, "image/webp", 1);
+      } catch (e) { ok(null); }
+    }));
+  }
+  return JSON.stringify(item);
 })()`;
 }
 

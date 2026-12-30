@@ -890,6 +890,7 @@ app.whenReady().then(() => {
   engine.setBonusClimb(profile.bonusClimb);
   engine.setQuestTreasure(profile.questTreasureMarks);
   // 牌譜錄製與記牌面板（接上遊戲時才裝到頁面上）
+  engine.setKifuModes(profile.kifuModes);
   void engine.setKifuEnabled(profile.kifuRecord);
   engine.setCardCounter(profile.cardCounter);
   // 記牌面板底下的對手紀錄（從牌譜整理，每分鐘看一次有沒有新的）

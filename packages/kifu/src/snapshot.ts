@@ -22,6 +22,8 @@ import {
   type KifuSnapLine,
   type KifuTextureEntry,
 } from "./format.js";
+import { decodeDataUrl, extOf } from "./data-url.js";
+import type { KifuLiveCapture } from "./live-capture.js";
 import { sha256Hex, type KifuStore } from "./store.js";
 
 /** 快照要對頁面做的事（engine 用 adapter 實作，測試用假的）。 */
@@ -35,6 +37,8 @@ export interface KifuPage {
   readUrl(url: string): Promise<Uint8Array | null>;
   /** 遊戲從美術目錄載入的字型檔網址 */
   fontFiles(): Promise<string[]>;
+  /** 戰鬥中要一張貼圖（見 live-capture.ts）。沒有這支就只在打完補快照。 */
+  captureTexture?(key: string, fresh: boolean): Promise<KifuTextureInfo | null>;
 }
 
 /** 同一個 session 內記住的雜湊（網址 → sha）。換 session 網域就換了，自然失效。 */
@@ -45,36 +49,6 @@ export class KifuSnapshotCache {
 const HASH_BATCH = 16;
 const TEXTURE_BATCH = 40;
 
-const EXT_BY_TYPE: Record<string, string> = {
-  "image/avif": "avif",
-  "image/webp": "webp",
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "application/json": "json",
-};
-
-export function extOf(url: string, type: string | null): string {
-  if (type !== null) {
-    const base = type.split(";")[0]!.trim().toLowerCase();
-    const e = EXT_BY_TYPE[base];
-    if (e !== undefined) return e;
-  }
-  if (url.startsWith("data:image/png")) return "png";
-  const m = /\.([a-z0-9]{1,5})(?:\?|#|$)/i.exec(url);
-  return m === null ? "bin" : m[1]!.toLowerCase();
-}
-
-function decodeDataUrl(url: string): Uint8Array | null {
-  const at = url.indexOf(",");
-  if (!url.startsWith("data:") || at < 0) return null;
-  const head = url.slice(5, at);
-  const body = url.slice(at + 1);
-  return head.endsWith(";base64")
-    ? new Uint8Array(Buffer.from(body, "base64"))
-    : new Uint8Array(Buffer.from(decodeURIComponent(body), "utf8"));
-}
-
 export interface SnapshotResult {
   snap: KifuSnapLine;
   /** 這次新存進共用區的檔數（資料表＋圖＋貼圖快照） */
@@ -83,12 +57,17 @@ export interface SnapshotResult {
   bytes: number;
 }
 
+function fontName(url: string): string {
+  return url.split("/").pop()!.split(/[?#]/)[0]!;
+}
+
 export async function snapshotMatch(
   page: KifuPage,
   store: KifuStore,
   meta: KifuMeta,
   end: Pick<KifuEndReport, "textures" | "fonts"> & Partial<Pick<KifuEndReport, "frames">>,
   cache: KifuSnapshotCache,
+  live: Pick<KifuLiveCapture, "textures" | "recall" | "remember"> | null = null,
 ): Promise<SnapshotResult> {
   const snap: KifuSnapLine = {
     t: "snap",
@@ -150,6 +129,11 @@ export async function snapshotMatch(
       usedFrames.CharaCardImages = [...new Set([...(usedFrames.CharaCardImages ?? []), ...names])];
     }
   }
+  // 戰鬥中已經存好的不必再要（多半也已經被卸掉了）
+  for (const [k, sha] of live?.textures ?? []) {
+    snap.textures[k] = sha;
+    keys.delete(k);
+  }
   const keyList = [...keys].sort();
 
   const infos: KifuTextureInfo[] = [];
@@ -163,7 +147,13 @@ export async function snapshotMatch(
   for (const k of keyList) if (!seen.has(k)) snap.missing.push(`texture:${k} 已經不在遊戲裡`);
 
   // 字型檔（數字用的 BradleyGratis）：跟圖一起雜湊、存
-  const fontUrls = await page.fontFiles();
+  const fontUrls: string[] = [];
+  for (const u of await page.fontFiles()) {
+    // 這個版本存過的字型不再讀：讀瀏覽器快取落空時會變成真的下載
+    const sha = live?.recall(`font:${fontName(u)}`) ?? null;
+    if (sha !== null && store.hasBlob(sha)) snap.fontFiles[fontName(u)] = sha;
+    else fontUrls.push(u);
+  }
 
   // 來源網址 → sha
   const need: string[] = [];
@@ -217,9 +207,11 @@ export async function snapshotMatch(
 
   for (const u of fontUrls) {
     const sha = cache.urlSha.get(u);
-    const name = u.split("/").pop()!.split(/[?#]/)[0]!;
-    if (sha !== undefined && store.hasBlob(sha)) snap.fontFiles[name] = sha;
-    else snap.missing.push(`font:${name}`);
+    const name = fontName(u);
+    if (sha !== undefined && store.hasBlob(sha)) {
+      snap.fontFiles[name] = sha;
+      live?.remember(`font:${name}`, sha);
+    } else snap.missing.push(`font:${name}`);
   }
 
   // 貼圖快照

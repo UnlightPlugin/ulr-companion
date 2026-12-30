@@ -277,6 +277,8 @@ contextBridge.exposeInMainWorld("ulr", {
     },
     /** 錄不錄 */
     record: (on: boolean) => ipcRenderer.invoke("ulr:kifu-record", on),
+    /** 哪些場要錄（quest／duel／raid 各選一種），回存好的 */
+    modes: (modes: unknown) => ipcRenderer.invoke("ulr:kifu-modes", modes),
     /** 記牌面板開不開 */
     counter: (on: boolean) => ipcRenderer.invoke("ulr:card-counter", on),
   },

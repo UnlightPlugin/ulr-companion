@@ -54,6 +54,10 @@ export interface KifuStore {
   putBlob(sha: string, ext: string, bytes: Uint8Array): void;
   hasTexture(sha: string): boolean;
   putTexture(sha: string, json: string): void;
+  readTexture?(sha: string): string | null;
+  /** 這個遊戲版本存過的貼圖與字型（身分 → sha，見 live-capture.ts） */
+  readKnown?(version: string): Record<string, string>;
+  writeKnown?(version: string, known: Record<string, string>): void;
   /** 某場的檔案路徑（只有落地在檔案的存放區有） */
   pathOf?(key: string): string | null;
 }
@@ -212,6 +216,31 @@ export class KifuFileStore implements KifuStore {
     }
   }
 
+  #knownPath(version: string): string {
+    if (!/^[0-9a-f]{16}$/.test(version)) throw new Error(`不是版本代號：${version.slice(0, 40)}`);
+    return join(this.root, "store", "known", `${version}.json`);
+  }
+
+  readKnown(version: string): Record<string, string> {
+    try {
+      const v: unknown = JSON.parse(readFileSync(this.#knownPath(version), "utf8"));
+      if (v === null || typeof v !== "object") return {};
+      return Object.fromEntries(
+        Object.entries(v).filter((e): e is [string, string] => SHA_RE.test(String(e[1]))),
+      );
+    } catch {
+      return {};
+    }
+  }
+
+  writeKnown(version: string, known: Record<string, string>): void {
+    const path = this.#knownPath(version);
+    mkdirSync(join(this.root, "store", "known"), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(known));
+    renameSync(tmp, path);
+  }
+
   // ── 讀 ─────────────────────────────────────────────────────────────
 
   /** 所有牌譜檔（新的在前）。 */
@@ -223,6 +252,21 @@ export class KifuFileStore implements KifuStore {
         .reverse();
     } catch {
       return [];
+    }
+  }
+
+  /** 只讀開場與快照兩行（借圖要翻很多場，不解析中間的事件）。沒有快照回 null。 */
+  readSnap(fileName: string): { meta: KifuStartLine["meta"]; snap: KifuSnapLine } | null {
+    try {
+      const text = readFileSync(join(this.kifuDir, fileName), "utf8");
+      const i = text.lastIndexOf('\n{"t":"snap"');
+      if (i < 0) return null;
+      const start = JSON.parse(text.slice(0, text.indexOf("\n"))) as KifuStartLine;
+      if (start.t !== "start") return null;
+      const snap = JSON.parse(text.slice(i + 1).split("\n")[0]!) as KifuSnapLine;
+      return { meta: start.meta, snap };
+    } catch {
+      return null;
     }
   }
 

@@ -139,6 +139,29 @@ function kifuTook(d) {
   return d.complete ? t : `<span title="沒有從頭錄到分出勝負，實際更久">${t}＋</span>`;
 }
 
+// 哪些場要錄。渦的回合數是開打時選的，選 1 回合的不可能打到第 2 回合。
+const KIFU_MODE_ROWS = [
+  ["quest", "任務", { all: "都錄", boss: "只錄 BOSS", none: "不錄" }],
+  ["duel", "迪特赫姆", { all: "都錄", turn2: "2 回合以上", none: "不錄" }],
+  ["raid", "渦", { all: "都錄", turn2: "2 回合以上", none: "不錄" }],
+];
+const kifuModes = () => snap?.profile.kifuModes ?? { quest: "all", duel: "all", raid: "all" };
+
+function kifuModesCard() {
+  const now = kifuModes();
+  const rows = KIFU_MODE_ROWS.map(([room, label, options]) => {
+    const buttons = Object.entries(options).map(
+      ([mode, text]) =>
+        `<button data-kifumode="${room}:${mode}" aria-pressed="${now[room] === mode}">${text}</button>`,
+    );
+    return `<tr><td>${label}</td><td><div class="presets" style="margin:2px 0">${buttons.join("")}</div></td></tr>`;
+  }).join("");
+  return `<div class="card"><b>要錄哪些</b>
+    <table class="kifu-list"><tbody>${rows}</tbody></table>
+    <div class="hint">亞歷山卓城一律錄。沒錄的場次<b>不會算進戰績、骰子統計與對手紀錄</b>。<br />
+      渦開打時選 1 回合的，選「2 回合以上」就不會錄。下一場開始生效。</div></div>`;
+}
+
 PAGES["battle/replay"] = () => {
   const on = snap?.profile.kifuRecord !== false;
   const toggle = `<div class="card">
@@ -192,7 +215,12 @@ PAGES["battle/replay"] = () => {
       存在 <code>%USERPROFILE%\\.ulr-companion\\battle</code>。同一個版本的美術只存一份，之後每場只多幾百 KB。
     </div></div>`;
   return (
-    head("牌譜", "錄下每一場戰鬥，事後照當時的版本與美術重播。") + toggle + kinds + list + where
+    head("牌譜", "錄下每一場戰鬥，事後照當時的版本與美術重播。") +
+    toggle +
+    (on ? kifuModesCard() : "") +
+    kinds +
+    list +
+    where
   );
 };
 

@@ -5,6 +5,7 @@
  * 遊戲內給 data: 或 blob:），這裡只給 sha。
  */
 
+import { borrowTextures } from "./borrow.js";
 import { countDeck } from "./counter.js";
 import { kifuDuration, type KifuDuration, type KifuTextureEntry } from "./format.js";
 import { PUBLIC_DECKS, type PublicDeck } from "./public-decks.js";
@@ -99,19 +100,24 @@ export function buildViewerData(
   const textures: Record<string, KifuViewerTexture> = {};
   const fonts: Record<string, string> = {};
   const url = (sha: string | null) => (sha === null ? null : urlOf(sha));
+  const putTexture = (key: string, sha: string): void => {
+    const text = store.readTexture(sha);
+    if (text === null) return;
+    const e = JSON.parse(text) as KifuTextureEntry;
+    textures[key] = {
+      sources: e.sources.map(url),
+      frames: e.frames,
+      bitmapFont: e.bitmapFont ?? null,
+    };
+  };
+  const borrowed = borrowTextures(store, file, rec);
+  for (const [key, sha] of borrowed) putTexture(key, sha);
+  if (borrowed.size > 0)
+    warnings.push(`有 ${borrowed.size} 張圖當時來不及存，用附近場次存的同一張`);
   if (rec.snap === null) {
-    warnings.push("這場沒有版本快照（打完前托盤關了），畫面只有文字與色塊");
+    warnings.push("這場沒有版本快照（打完前托盤關了），部分畫面只有文字與色塊");
   } else {
-    for (const [key, sha] of Object.entries(rec.snap.textures)) {
-      const text = store.readTexture(sha);
-      if (text === null) continue;
-      const e = JSON.parse(text) as KifuTextureEntry;
-      textures[key] = {
-        sources: e.sources.map(url),
-        frames: e.frames,
-        bitmapFont: e.bitmapFont ?? null,
-      };
-    }
+    for (const [key, sha] of Object.entries(rec.snap.textures)) putTexture(key, sha);
     for (const [name, sha] of Object.entries(rec.snap.fontFiles ?? {})) {
       const u = url(sha);
       if (u !== null) fonts[name.replace(/\.[^.]+$/, "")] = u;

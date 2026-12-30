@@ -28,6 +28,7 @@ import {
   isKifuRoomKind,
   KIFU_ROOM_RULES,
   KifuFileStore,
+  normalizeKifuRecordModes,
   kifuFileRule,
   type KifuRoomKind,
   type KifuViewerData,
@@ -240,6 +241,13 @@ export function registerKifuPage(
     await ctx.engine?.setKifuEnabled(on);
     ctx.log(on ? "· 牌譜錄製已開啟" : "· 牌譜錄製已關閉");
     ctx.pushState();
+  });
+  ipc.handle("ulr:kifu-modes", (_e, value: unknown) => {
+    const kifuModes = normalizeKifuRecordModes(value);
+    ctx.patchProfile({ kifuModes });
+    ctx.engine?.setKifuModes(kifuModes);
+    ctx.pushState();
+    return kifuModes;
   });
   ipc.handle("ulr:card-counter", (_e, on: unknown) => {
     if (typeof on !== "boolean") return;

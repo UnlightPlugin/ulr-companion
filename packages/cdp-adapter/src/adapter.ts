@@ -146,6 +146,7 @@ import {
 import { buildKifuOverlayScript, KIFU_OVERLAY_CLOSE_EXPRESSION } from "./kifu-overlay.js";
 import type { KifuReport, KifuStatus, KifuTextureInfo, KifuUrlHash } from "./patch-kifu.js";
 import {
+  buildKifuCaptureTextureExpression,
   buildKifuHashUrlsExpression,
   buildKifuPatchScript,
   buildKifuReadTableExpression,
@@ -1860,6 +1861,12 @@ export class CdpAdapter {
       );
     }
     return v as KifuTextureInfo[];
+  }
+
+  /** 戰鬥中要一張貼圖（從遊戲記憶體匯出，不碰網路）。還沒載入回 null。 */
+  async kifuCaptureTexture(key: string, fresh: boolean): Promise<KifuTextureInfo | null> {
+    const raw = await this.evaluate<string>(buildKifuCaptureTextureExpression(key, fresh));
+    return JSON.parse(raw) as KifuTextureInfo | null;
   }
 
   /** 從瀏覽器快取讀檔、算 SHA-256（只回雜湊）。 */

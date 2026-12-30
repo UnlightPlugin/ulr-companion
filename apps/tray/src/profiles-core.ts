@@ -18,6 +18,8 @@ import type { LinkPrefs } from "@ulr/arbiter-link";
 import { DEFAULT_LINK_TARGET, normalizePrefs } from "@ulr/arbiter-link";
 import { DEFAULT_STAGE_PICK, normalizeStagePick, RANDOM_STAGE } from "@ulr/arbiter-engine";
 import type { StagePick } from "@ulr/arbiter-engine";
+import { DEFAULT_KIFU_RECORD_MODES, normalizeKifuRecordModes } from "@ulr/kifu";
+import type { KifuRecordModes } from "@ulr/kifu";
 import {
   browserProfileDir,
   DEFAULT_BONUS_CLIMB,
@@ -418,6 +420,8 @@ export interface Profile {
    * 預設開（純觀測、不改遊戲行為）。
    */
   kifuRecord: boolean;
+  /** 哪些場要錄（玩家 2026-12-30）：任務可只錄 BOSS，迪城與渦可只錄打 2 回合以上。預設全錄。 */
+  kifuModes: KifuRecordModes;
   /** 記牌面板：戰鬥中顯示公牌還剩什麼。所有模式都開，預設開（玩家 2026-10-23）。 */
   cardCounter: boolean;
   /**
@@ -771,6 +775,7 @@ export function normalizeProfile(raw: unknown): Profile | null {
     questTreasureMarks: r["questTreasureMarks"] === true,
     // 舊設定檔沒有這兩欄 → 開（玩家 2026-10-23：記牌全模式都開、可在托盤關）
     kifuRecord: r["kifuRecord"] !== false,
+    kifuModes: normalizeKifuRecordModes(r["kifuModes"]),
     cardCounter: r["cardCounter"] !== false,
     // 舊設定檔沒有這兩欄 → 照官方。
     questRewardPanel: isQuestPanelMode(r["questRewardPanel"]) ? r["questRewardPanel"] : "show",
@@ -877,6 +882,7 @@ export function defaultProfile(kind: ClientKind = "desktop"): Profile {
     questPassShortcut: false,
     questTreasureMarks: false,
     kifuRecord: true,
+    kifuModes: { ...DEFAULT_KIFU_RECORD_MODES },
     cardCounter: true,
     questRewardPanel: "show",
     questEndPanel: "show",

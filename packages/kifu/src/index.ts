@@ -24,7 +24,23 @@ export type {
 } from "./format.js";
 export { KifuFileStore, sha256Hex } from "./store.js";
 export type { KifuStore } from "./store.js";
-export { extOf, KifuSnapshotCache, snapshotMatch } from "./snapshot.js";
+export { extOf } from "./data-url.js";
+export { KifuSnapshotCache, snapshotMatch } from "./snapshot.js";
+export { kifuGameVersion, KifuLiveCapture, kifuTextureId, loaderUrls } from "./live-capture.js";
+export type { KifuCaptureTexture } from "./live-capture.js";
+export {
+  decideKifuRecord,
+  DEFAULT_KIFU_RECORD_MODES,
+  isBossBattle,
+  normalizeKifuRecordModes,
+  reachedTurn2,
+} from "./record-filter.js";
+export type {
+  KifuQuestMode,
+  KifuRecordDecision,
+  KifuRecordModes,
+  KifuTurnMode,
+} from "./record-filter.js";
 export type { KifuPage, SnapshotResult } from "./snapshot.js";
 export { activeHalf, buildReplay, cardHalf, cardLabel } from "./replay.js";
 export type {

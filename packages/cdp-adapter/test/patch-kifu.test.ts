@@ -375,6 +375,35 @@ describe("牌譜錄製", () => {
     expect(reports.find((r) => r.type === "kifu-end" && r.key === first)).toBeDefined();
   });
 
+  it("新載入的貼圖馬上回報；畫面上第一次看到的也報，各一次；打完拆監聽", async () => {
+    const { m, back, window, run, reports, startMatch } = setup();
+    const on = new Set<(k: string) => void>();
+    (window.game as Record<string, unknown>).textures = {
+      on: (_e: string, f: (k: string) => void) => on.add(f),
+      off: (_e: string, f: (k: string) => void) => on.delete(f),
+    };
+    run(buildKifuPatchScript({ bindingName: BINDING }));
+    await startMatch();
+    expect(on.size).toBe(1);
+    for (const f of on) {
+      f("player_cc011_sk01_ex_effect");
+      f("6b9c6dc4-3cd9-44b5-8d56-4fa390f19cd2");
+    }
+    back.children.list = [{ type: "Image", texture: { key: "life_base" }, frame: { name: "a" } }];
+    for (let i = 0; i < 5; i++) await settle();
+    const got = reports.filter((r) => r.type === "kifu-textures");
+    expect(got.flatMap((r) => (r.type === "kifu-textures" ? r.added : []))).toEqual([
+      "player_cc011_sk01_ex_effect",
+    ]);
+    expect(got.flatMap((r) => (r.type === "kifu-textures" ? r.seen : []))).toEqual(["life_base"]);
+    expect(reports.findIndex((r) => r.type === "kifu-start")).toBeLessThan(
+      reports.findIndex((r) => r.type === "kifu-textures"),
+    );
+    m.socket!.readyState = 3;
+    await settle();
+    expect(on.size).toBe(0);
+  });
+
   it("重裝不疊兩層；拆掉還原原型、拆監聽", async () => {
     const { m, run, startMatch } = setup();
     run(buildKifuPatchScript({ bindingName: BINDING }));

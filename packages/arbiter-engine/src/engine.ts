@@ -30,7 +30,12 @@
  * | **對手還沒開**   | 側通道是 solo → 秒數自動退回滿版 30 秒        |
  */
 
-import { PUBLIC_DECKS, type KifuStore } from "@ulr/kifu";
+import {
+  DEFAULT_KIFU_RECORD_MODES,
+  PUBLIC_DECKS,
+  type KifuRecordModes,
+  type KifuStore,
+} from "@ulr/kifu";
 import { KifuRecorder, kifuPageOf, type KifuSaved } from "./kifu-recorder.js";
 import type { MatchDriver } from "./match-session.js";
 import {
@@ -1225,6 +1230,7 @@ export class ArbiterEngine {
 
   #kifu: KifuRecorder | null = null;
   #kifuEnabled = true;
+  #kifuModes: KifuRecordModes = { ...DEFAULT_KIFU_RECORD_MODES };
 
   #kifuRecorder(): KifuRecorder | null {
     const store = this.#options.kifuStore;
@@ -1235,6 +1241,7 @@ export class ArbiterEngine {
         log: (line) => this.#log(line),
         ...(this.#options.onKifuSaved ? { onSaved: this.#options.onKifuSaved } : {}),
       });
+      this.#kifu.setModes(this.#kifuModes);
     }
     return this.#kifu;
   }
@@ -1324,6 +1331,12 @@ export class ArbiterEngine {
     const adapter = this.#adapter;
     if (adapter === null) return "not-connected";
     return await adapter.openKifuOverlay(viewerSource, data);
+  }
+
+  /** 哪些場要錄（托盤「戰鬥 › 牌譜」）。正在打的那場照開場時的設定。 */
+  setKifuModes(modes: KifuRecordModes): void {
+    this.#kifuModes = { ...modes };
+    this.#kifu?.setModes(modes);
   }
 
   /** 托盤的開關。關掉時正在錄的那場會先收尾存好。 */

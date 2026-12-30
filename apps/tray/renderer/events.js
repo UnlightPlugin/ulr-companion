@@ -326,6 +326,13 @@ $("content").addEventListener("click", (e) => {
   if (btn.dataset.kifuplay !== undefined) return void window.ulr.kifu.play(btn.dataset.kifuplay);
   if (btn.dataset.kifuingame !== undefined)
     return void window.ulr.kifu.playInGame(btn.dataset.kifuingame);
+  if (btn.dataset.kifumode !== undefined) {
+    const [room, mode] = btn.dataset.kifumode.split(":");
+    return void window.ulr.kifu.modes({ ...kifuModes(), [room]: mode }).then((saved) => {
+      if (snap !== null) snap.profile.kifuModes = saved;
+      renderBody();
+    });
+  }
   if (btn.dataset.kifukind !== undefined) return void setKifuKind(btn.dataset.kifukind || null);
 
   // --- 模組 › 卡面替換 ---

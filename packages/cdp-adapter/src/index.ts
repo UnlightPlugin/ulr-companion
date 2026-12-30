@@ -375,6 +375,7 @@ export { buildKifuOverlayScript, KIFU_OVERLAY_CLOSE_EXPRESSION } from "./kifu-ov
 export type { KifuOverlayOptions } from "./kifu-overlay.js";
 
 export {
+  buildKifuCaptureTextureExpression,
   buildKifuHashUrlsExpression,
   buildKifuPatchScript,
   buildKifuReadTableExpression,
@@ -405,6 +406,7 @@ export type {
   KifuStartReport,
   KifuStatus,
   KifuTextureInfo,
+  KifuTexturesReport,
   KifuUrlHash,
 } from "./patch-kifu.js";
 
