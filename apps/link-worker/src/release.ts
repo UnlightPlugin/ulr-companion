@@ -66,13 +66,13 @@ export interface SignedRelease {
 // Release notes 有寫。詳見 docs/release.md §2。
 export const CURRENT_RELEASE: SignedRelease | null = {
   manifest: {
-    version: "2.5.1",
-    url: "https://github.com/UnlightPlugin/ulr-companion/releases/download/v2.5.1/ULR-Companion-2.5.1-win.zip",
-    sha256: "7288b7890fce56619542f431b3d693a66cbb58c0ad4883deb7f42ead771c1010",
-    notes: "任務清單標贈送者；自動更新不再卡在等對戰結束",
+    version: "2.6.0",
+    url: "https://github.com/UnlightPlugin/ulr-companion/releases/download/v2.6.0/ULR-Companion-2.6.0-win.zip",
+    sha256: "d9a7d459e0fc40cc5fee4a9c0e746758bcf09a9393be1ae70624100098a63150",
+    notes: "牌譜播放器照遊戲的樣子畫；選哪些場要錄；牌組編輯滾輪翻頁",
   },
   signature:
-    "GK2INnItpF61MHCbkSIneJYZNOcnhNRj1+F2wQ0Q4n3WlCmv5k9ro6IW0gCRmgMWVVvP5Q1zUTy7vz48zmV1Aw==",
+    "8QpS0yme04RJZlW2PgFyhq3BEH8Oq7MMa1pOTn2SqDJrAO9MBL8494jpGvwcZ6P0Up17AcQNavP/C3j0pWD9Cw==",
 };
 
 // 發版時把上面那行換成 `npm run release:sign` 印出來的那一段（形狀如下，
