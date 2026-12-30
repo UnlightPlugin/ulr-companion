@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>牌譜回放範例</title>
+    <style>
+      body {
+        margin: 16px;
+        background: #11131a;
+        color: #ddd;
+        font-family: sans-serif;
+      }
+      #seek {
+        width: 600px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="board" width="760" height="680"></canvas>
+    <div>
+      <button id="prev">‹</button>
+      <input id="seek" type="range" min="0" value="0" />
+      <button id="next">›</button>
+      <span id="pos"></span>
+    </div>
+    <p id="text"></p>
+    <script src="ulr-kifu.js"></script>
+    <script src="viewer.js"></script>
+    <script>
+      (async () => {
+        const $ = (id) => document.getElementById(id);
+        const text = await (await fetch("sample.jsonl")).text();
+        const data = await UlrKifu.open(text, "pack");
+        for (const [family, url] of Object.entries(data.fonts)) {
+          const f = new FontFace(family, `url("${url}")`);
+          document.fonts.add(await f.load());
+        }
+        const textures = await KifuViewer.loadTextures(data.textures, (u) => u);
+        const { replay, tables } = data;
+        const viewer = KifuViewer.create($("board"), { replay, textures, tables });
+        const steps = replay.steps;
+        $("seek").max = steps.length - 1;
+        const go = (i) => {
+          const n = Math.max(0, Math.min(i, steps.length - 1));
+          viewer.show(n);
+          $("seek").value = n;
+          $("pos").textContent = `${n + 1}/${steps.length}　T${steps[n].state.turn}`;
+          // 步驟文字含玩家名稱等外來內容：一律 textContent，不要 innerHTML
+          $("text").textContent = steps[n].text;
+        };
+        $("seek").oninput = (e) => go(Number(e.target.value));
+        $("prev").onclick = () => go(Number($("seek").value) - 1);
+        $("next").onclick = () => go(Number($("seek").value) + 1);
+        go(0);
+      })();
+    </script>
+  </body>
+</html>

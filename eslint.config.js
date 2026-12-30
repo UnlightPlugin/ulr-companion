@@ -28,6 +28,7 @@ export default tseslint.config(
       "tools/scrape-raid-treasure.mjs",
       "tools/build-quest-treasure.mjs",
       "tools/build-public-decks.mjs",
+      "tools/ulgg/build-kifu-kit.mjs",
     ],
     languageOptions: {
       globals: {
