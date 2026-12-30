@@ -7,13 +7,31 @@
 // 清單不在 snapshot 裡（要讀檔），開著這一頁才每 5 秒重讀一次（主程序那邊照檔案大小快取）。
 let kifuItems = null;
 let kifuTimer = null;
+let kifuTick = null;
 const onKifuPage = () => tab === "battle" && (sub === "replay" || sub === "stats");
+
+// 牌譜頁的分類，跟牌組庫的四種房間一樣（null＝全部）。主程序照檔名先篩再取前 200 份，
+// 所以亞城那幾場不會被迪城掛機的幾百場擠掉。戰績頁一律看全部。
+const KIFU_KINDS = [
+  [null, "全部"],
+  ["quest", "任務"],
+  ["raid", "渦"],
+  ["alexandria", "亞歷山卓城"],
+  ["dietherm", "迪特赫姆"],
+];
+let kifuKind = null;
+/** `kifuItems` 是哪一類的清單（換分類、換頁時對不上就當作還在讀） */
+let kifuItemsKind;
+const kifuWantKind = () => (sub === "replay" ? kifuKind : null);
 
 function startKifuPolling() {
   if (kifuTimer !== null) return;
-  const tick = () =>
-    window.ulr.kifu.list().then((items) => {
+  const tick = () => {
+    const kind = kifuWantKind();
+    return window.ulr.kifu.list(kind).then((items) => {
+      if (kind !== kifuWantKind()) return; // 讀的時候換了分類，下一輪再說
       kifuItems = items;
+      kifuItemsKind = kind;
       if (!onKifuPage()) return;
       if (isEditing()) {
         scheduleCatchUp();
@@ -21,15 +39,89 @@ function startKifuPolling() {
       }
       renderBody();
     });
+  };
+  kifuTick = tick;
   void tick();
   kifuTimer = setInterval(tick, 5000);
 }
 function stopKifuPolling() {
   if (kifuTimer !== null) clearInterval(kifuTimer);
   kifuTimer = null;
+  kifuTick = null;
 }
 
-const KIFU_RULES = { duel: "對戰", ranked: "排名戰", quest: "任務", raid: "渦", event: "活動" };
+/** 按了分類鈕：換掉、馬上重讀（不等 5 秒那一輪） */
+function setKifuKind(kind) {
+  kifuKind = kind;
+  renderBody();
+}
+
+/**
+ * 這一頁要的清單（分類對不上＝剛換分類或剛從另一頁切過來 → `null`＝讀取中，並馬上去讀）。
+ * 讀的期間不重複發。
+ */
+let kifuKicked = false;
+function kifuItemsFor() {
+  if (kifuItems !== null && kifuItemsKind === kifuWantKind()) return kifuItems;
+  if (!kifuKicked && kifuTick !== null) {
+    kifuKicked = true;
+    setTimeout(() => void kifuTick().finally(() => (kifuKicked = false)), 0);
+  }
+  return null;
+}
+
+// 模式欄照四類寫（亞城＝ranked、迪城＝duel，跟分類鈕同一套）
+const KIFU_RULES = {
+  duel: "迪特赫姆",
+  ranked: "亞歷山卓城",
+  quest: "任務",
+  raid: "渦",
+  event: "活動",
+};
+
+/** 骰子統計：攻擊骰、防禦骰分開，加總（帶金骰的那一邊主程序已經不算） */
+function kifuDiceCard(title, list) {
+  const d = {
+    atkN: 0,
+    atkSuc: 0,
+    defN: 0,
+    defSuc: 0,
+    myAtkN: 0,
+    myAtkSuc: 0,
+    myDefN: 0,
+    myDefSuc: 0,
+    opAtkN: 0,
+    opAtkSuc: 0,
+    opDefN: 0,
+    opDefSuc: 0,
+    gold: 0,
+    dmgOk: 0,
+    dmgN: 0,
+  };
+  for (const k of list) {
+    if (!k.dice) continue;
+    for (const f of Object.keys(d)) d[f] += k.dice[f] ?? 0;
+  }
+  const pct = (suc, n) => (n > 0 ? `<b>${((suc / n) * 100).toFixed(1)}%</b>` : "—");
+  const row = (label, n, suc) =>
+    `<tr><td>${label}</td><td>${n}</td><td>${suc}</td><td>${pct(suc, n)}</td></tr>`;
+  return `<div class="card"><b>${esc(title)}</b>
+    <table class="kifu-list">
+      <thead><tr><th></th><th>擲出</th><th>正面</th><th>正面機率</th></tr></thead>
+      <tbody>${row("我方攻擊", d.myAtkN, d.myAtkSuc)}${row("我方防禦", d.myDefN, d.myDefSuc)}${row(
+        "對手攻擊",
+        d.opAtkN,
+        d.opAtkSuc,
+      )}${row("對手防禦", d.opDefN, d.opDefSuc)}${row("攻擊骰（雙方）", d.atkN, d.atkSuc)}${row(
+        "防禦骰（雙方）",
+        d.defN,
+        d.defSuc,
+      )}${row("合計", d.atkN + d.defN, d.atkSuc + d.defSuc)}</tbody></table>
+    <div class="hint">理論值 1/3 ＝ 33.3%。只算真的擲出來的 1：技能直接加的正面（梅倫 +5 那種）、
+      金骰 ${d.gold} 顆不算在內。沒出牌就結束的場次不列。<br />
+      「傷害＝攻擊成功數−防禦成功數」（含技能加的）：${d.dmgN > 0 ? `${d.dmgOk}/${d.dmgN} 次對得上` : "還沒有樣本"}
+      （技能、被動會改傷害，差一點是正常的）</div></div>`;
+}
 const KIFU_RESULTS = { win: "勝", lose: "敗", draw: "平" };
 
 function kifuWhen(ms) {
@@ -62,14 +154,23 @@ PAGES["battle/replay"] = () => {
         </span>
       </label>
     </div>`;
-  const items = kifuItems;
+  const items = kifuItemsFor();
+  const kinds = `<div class="card"><div class="presets">${KIFU_KINDS.map(
+    ([kind, label]) =>
+      `<button data-kifukind="${kind ?? ""}" aria-pressed="${kind === kifuKind}">${esc(label)}</button>`,
+  ).join("")}</div></div>`;
+  const kindLabel = KIFU_KINDS.find(([kind]) => kind === kifuKind)?.[1] ?? "全部";
   let list;
   if (items === null)
     list = `<div class="card"><div class="hint" style="margin-top:0">讀取中…</div></div>`;
   else if (items.length === 0)
-    list = `<div class="card"><div class="hint" style="margin-top:0">還沒有牌譜 —— 打一場就會出現在這裡。</div></div>`;
+    list = `<div class="card"><div class="hint" style="margin-top:0">${
+      kifuKind === null ? "還沒有牌譜 —— 打一場就會出現在這裡。" : `還沒有${esc(kindLabel)}的牌譜。`
+    }</div></div>`;
   else
-    list = `<div class="card"><table class="kifu-list">
+    list =
+      kifuDiceCard(`骰子（${kindLabel}，這 ${items.length} 場）`, items) +
+      `<div class="card"><table class="kifu-list">
       <thead><tr><th>時間</th><th>模式</th><th>地點</th><th>對手</th><th>回合</th><th>用時</th><th>結果</th><th></th></tr></thead>
       <tbody>${items
         .map(
@@ -90,7 +191,9 @@ PAGES["battle/replay"] = () => {
   const where = `<div class="card"><div class="hint" style="margin-top:0">
       存在 <code>%USERPROFILE%\\.ulr-companion\\battle</code>。同一個版本的美術只存一份，之後每場只多幾百 KB。
     </div></div>`;
-  return head("牌譜", "錄下每一場戰鬥，事後照當時的版本與美術重播。") + toggle + list + where;
+  return (
+    head("牌譜", "錄下每一場戰鬥，事後照當時的版本與美術重播。") + toggle + kinds + list + where
+  );
 };
 
 // --- 戰鬥 › 戰績 -------------------------------------------------------
@@ -134,7 +237,7 @@ function kifuGroupTable(title, items, keyOf, labelOf, limit) {
 }
 
 PAGES["battle/stats"] = () => {
-  const items = kifuItems;
+  const items = kifuItemsFor();
   const intro = head("戰績", "從牌譜整理：勝率、地點、對手、牌組，還有骰子的實測。");
   if (items === null)
     return intro + `<div class="card"><div class="hint" style="margin-top:0">讀取中…</div></div>`;
@@ -176,16 +279,7 @@ PAGES["battle/stats"] = () => {
     15,
   );
   // 骰子：記牌面板的骰率假設「一顆 1/3 成功、傷害＝攻擊成功數−防禦成功數」，這裡是實測
-  const d = { n: 0, suc: 0, gold: 0, dmgOk: 0, dmgN: 0 };
-  for (const k of items) {
-    if (!k.dice) continue;
-    for (const f of Object.keys(d)) d[f] += k.dice[f] ?? 0;
-  }
-  const dice = `<div class="card"><b>骰子實測</b>（記牌面板的骰率用「每顆 1/3 成功」）
-    <div class="hint">擲了 ${d.n} 顆（不含金骰 ${d.gold} 顆），成功 ${d.suc} 顆
-      ${d.n > 0 ? `＝ <b>${((d.suc / d.n) * 100).toFixed(1)}%</b>（1/3 ＝ 33.3%）` : ""}<br />
-      「傷害＝攻擊成功數−防禦成功數」：${d.dmgN > 0 ? `${d.dmgOk}/${d.dmgN} 次對得上` : "還沒有樣本"}
-      （技能、被動會改傷害，差一點是正常的）</div></div>`;
+  const dice = kifuDiceCard(`骰子實測（最近 ${items.length} 場）`, items);
   return intro + summary + dice + byRule + byStage + byOpp + byDeck;
 };
 

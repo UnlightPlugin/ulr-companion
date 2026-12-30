@@ -326,6 +326,7 @@ $("content").addEventListener("click", (e) => {
   if (btn.dataset.kifuplay !== undefined) return void window.ulr.kifu.play(btn.dataset.kifuplay);
   if (btn.dataset.kifuingame !== undefined)
     return void window.ulr.kifu.playInGame(btn.dataset.kifuingame);
+  if (btn.dataset.kifukind !== undefined) return void setKifuKind(btn.dataset.kifukind || null);
 
   // --- 模組 › 卡面替換 ---
   if (btn.id === "modsOpen") return void window.ulr.mods.cardsOpen();

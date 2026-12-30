@@ -261,8 +261,8 @@ contextBridge.exposeInMainWorld("ulr", {
    * ⚠ 收的是**清單裡的檔名**，不是路徑 —— 主程序只認 `~/.ulr-companion/battle/kifu` 裡有的。
    */
   kifu: {
-    /** 錄過的牌譜（新的在前） */
-    list: () => ipcRenderer.invoke("ulr:kifu-list"),
+    /** 錄過的牌譜（新的在前）。`kind`：只列這一類（quest／raid／alexandria／dietherm），不給＝全部 */
+    list: (kind?: string | null) => ipcRenderer.invoke("ulr:kifu-list", kind ?? null),
     /** 開播放器視窗放這一份 */
     play: (file: string) => ipcRenderer.invoke("ulr:kifu-play", file),
     /** 在遊戲畫面上放這一份（戰鬥中不開） */

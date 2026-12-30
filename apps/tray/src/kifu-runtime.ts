@@ -25,14 +25,15 @@ import { BrowserWindow } from "electron";
 import type { IpcMain } from "electron";
 import {
   buildViewerData,
-  kifuDuration,
+  isKifuRoomKind,
+  KIFU_ROOM_RULES,
   KifuFileStore,
-  PUBLIC_DECKS,
-  type KifuDuration,
-  type KifuRecord,
+  kifuFileRule,
+  type KifuRoomKind,
   type KifuViewerData,
 } from "@ulr/kifu";
 import type { CardCountOpponent } from "@ulr/cdp-adapter";
+import { summarize, type KifuListItem } from "./kifu-summary.js";
 import type { TrayContext } from "./tray-context.js";
 
 export const KIFU_ROOT = join(homedir(), ".ulr-companion", "battle");
@@ -46,111 +47,10 @@ export function kifuStore(): KifuFileStore {
 
 // ── 清單 ─────────────────────────────────────────────────────────────────
 
-export interface KifuListItem {
-  file: string;
-  startedAt: number;
-  /** 這場打了多久；開場沒錄到的是 null */
-  duration: KifuDuration | null;
-  rule: string | null;
-  stage: string | null;
-  stageName: string | null;
-  side: string | null;
-  me: string | null;
-  opponent: string | null;
-  /** 打到第幾回合 */
-  turns: number | null;
-  /** 我方視角：win／lose／draw；沒打完是 null */
-  result: string | null;
-  partial: boolean;
-  /** 有版本快照（能照當時的美術播） */
-  snapshot: boolean;
-  bytes: number;
-  /** 對手的角色卡 id（開場 room_config；武器、事件卡是隱藏資訊） */
-  opponentCharas: number[];
-  /** 自己的角色卡 id */
-  myCharas: number[];
-  /**
-   * 這一場的骰子實測（驗證骰率模型用，玩家 2026-11-08）：擲了幾顆、成功幾顆、
-   * 「傷害＝攻擊成功數−防禦成功數」對得上幾次／比過幾次。
-   */
-  dice: { n: number; suc: number; gold: number; dmgOk: number; dmgN: number };
-}
+export type { KifuDice, KifuListItem } from "./kifu-summary.js";
 
 /** 檔名 → （大小＋修改時間, 摘要）。整理一份要讀整個檔，清單常常重開，記起來。 */
 const summaries = new Map<string, { stamp: string; item: KifuListItem }>();
-
-function summarize(file: string, rec: KifuRecord, bytes: number): KifuListItem {
-  const meta = rec.start?.meta ?? null;
-  const side = meta?.side ?? null;
-  const oppSide = side === "A" ? "B" : side === "B" ? "A" : null;
-  let turns: number | null = null;
-  let result: string | null = null;
-  const dice = { n: 0, suc: 0, gold: 0, dmgOk: 0, dmgN: 0 };
-  // 擲完骰之後的第一則戰鬥傷害（damage_* 第 4 參數 true）拿來對「攻擊成功數−防禦成功數」
-  let pending: number | null = null;
-  for (const [, dir, name, args] of rec.events) {
-    if (dir !== "in") continue;
-    if (name === "turn_end" && typeof args[0] === "number") turns = args[0];
-    if (name === "result") {
-      const r = (args[0] as { result?: unknown } | null)?.result;
-      result = typeof r === "string" ? r : null;
-    }
-    if (name === "diceroll") {
-      const d = args[0] as {
-        atkSuc?: unknown;
-        defSuc?: unknown;
-        atkArr?: unknown;
-        defArr?: unknown;
-      } | null;
-      const all = [
-        ...(Array.isArray(d?.atkArr) ? d.atkArr : []),
-        ...(Array.isArray(d?.defArr) ? d.defArr : []),
-      ];
-      const plain = all.filter((x) => x !== 7);
-      dice.gold += all.length - plain.length;
-      if (
-        typeof d?.atkSuc === "number" &&
-        typeof d.defSuc === "number" &&
-        all.length === plain.length
-      ) {
-        dice.n += plain.length;
-        dice.suc += d.atkSuc + d.defSuc;
-        pending = Math.max(0, d.atkSuc - d.defSuc);
-      } else pending = null;
-    }
-    if (
-      (name === "damage_player" || name === "damage_opponent") &&
-      args[3] === true &&
-      pending !== null
-    ) {
-      dice.dmgN++;
-      if (args[0] === pending) dice.dmgOk++;
-      pending = null;
-    }
-  }
-  const ids = (v: unknown): number[] =>
-    Array.isArray(v) ? v.filter((x): x is number => typeof x === "number") : [];
-  const own = meta?.ownDeck as { chara_card_id?: unknown } | null | undefined;
-  return {
-    file,
-    startedAt: rec.start?.startedAt ?? 0,
-    duration: kifuDuration(rec),
-    rule: meta?.rule ?? null,
-    stage: meta?.stage ?? null,
-    stageName: meta?.stage ? (PUBLIC_DECKS[meta.stage]?.name ?? null) : null,
-    side,
-    me: side ? (meta?.players[side]?.name ?? null) : null,
-    opponent: oppSide ? (meta?.players[oppSide]?.name ?? null) : null,
-    turns,
-    result,
-    partial: meta?.partial === true,
-    snapshot: rec.snap !== null,
-    bytes,
-    opponentCharas: ids(meta?.opponentCharaIds),
-    myCharas: ids(own?.chara_card_id),
-    dice,
-  };
-}
 
 /**
  * 對手紀錄：名字 → 幾勝幾敗、上一場用的角色卡（記牌面板開場時顯示，玩家 2026-11-08）。
@@ -193,26 +93,50 @@ export function startOpponentHistory(engine: {
   if (historyTimer === null) historyTimer = setInterval(tick, 60_000);
 }
 
-export function listKifu(limit = 200): KifuListItem[] {
+/**
+ * 新的在前，最多 `limit` 份。給了 `kind` 就只列那一類 —— **照檔名的模式先篩再取前 N 份**：
+ * 迪城掛機一天幾百場，先取 200 再篩的話亞城那幾場永遠排不進來。
+ */
+export function listKifu(
+  limit = 200,
+  kind: KifuRoomKind | null = null,
+  skipEmpty = false,
+): KifuListItem[] {
   const s = kifuStore();
   const out: KifuListItem[] = [];
-  for (const file of s.listFiles().slice(0, limit)) {
-    try {
-      const st = statSync(join(s.kifuDir, file));
-      const stamp = `${st.size}:${st.mtimeMs}`;
-      const hit = summaries.get(file);
-      if (hit !== undefined && hit.stamp === stamp) {
-        out.push(hit.item);
-        continue;
-      }
-      const item = summarize(file, s.readKifu(file), st.size);
-      summaries.set(file, { stamp, item });
-      out.push(item);
-    } catch {
-      // 寫到一半、被刪掉 —— 跳過
-    }
+  const rule = kind === null ? null : KIFU_ROOM_RULES[kind];
+  let files = s.listFiles();
+  if (rule !== null) files = files.filter((f) => kifuFileRule(f) === rule);
+  // 跳過沒打的場次時要往後多翻才湊得滿 limit 份；最多翻 EMPTY_SCAN 份，不然迪城幾千場
+  // 掛機投降會每次都整包讀（第一次讀完之後走快取）。
+  let scanned = 0;
+  for (const file of files) {
+    if (out.length >= limit || scanned >= (skipEmpty ? EMPTY_SCAN : limit)) break;
+    scanned++;
+    const item = summaryOf(s, file);
+    if (item === null || (skipEmpty && item.empty)) continue;
+    out.push(item);
   }
   return out;
+}
+
+const EMPTY_SCAN = 3000;
+
+function summaryOf(s: KifuFileStore, file: string): KifuListItem | null {
+  const hit = summaries.get(file);
+  // 開場超過 2 小時的不會再寫，連 stat 都不用 —— 翻幾千份時這個差很多。
+  // （不能用「有結果了」判斷：結果之後還會補寫版本快照那一行）
+  if (hit !== undefined && Date.now() - hit.item.startedAt > 2 * 3600_000) return hit.item;
+  try {
+    const st = statSync(join(s.kifuDir, file));
+    const stamp = `${st.size}:${st.mtimeMs}`;
+    if (hit !== undefined && hit.stamp === stamp) return hit.item;
+    const item = summarize(file, s.readKifu(file), st.size);
+    summaries.set(file, { stamp, item });
+    return item;
+  } catch {
+    return null; // 寫到一半、被刪掉 —— 跳過
+  }
 }
 
 // ── 播放資料 ─────────────────────────────────────────────────────────────
@@ -297,7 +221,9 @@ export function registerKifuPage(
     else ctx.log(`✗ 遊戲裡的復盤畫面開不起來：${r}`);
     return r;
   });
-  ipc.handle("ulr:kifu-list", () => listKifu());
+  ipc.handle("ulr:kifu-list", (_e, kind: unknown) =>
+    listKifu(200, isKifuRoomKind(kind) ? kind : null, true),
+  );
   ipc.handle("ulr:kifu-play", (_e, file: unknown) => {
     if (typeof file !== "string") return false;
     open(file);

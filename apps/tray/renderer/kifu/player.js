@@ -4,7 +4,14 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const KIND_TEXT = { swd: "劍", gun: "槍", shi: "防", mov: "移", spe: "特" };
-  const RULES = { duel: "對戰", ranked: "排名戰", quest: "任務", raid: "渦", event: "活動" };
+  // 跟托盤牌譜頁的分類同一套（亞城＝ranked、迪城＝duel）
+  const RULES = {
+    duel: "迪特赫姆",
+    ranked: "亞歷山卓城",
+    quest: "任務",
+    raid: "渦",
+    event: "活動",
+  };
   let data = null;
   let viewer = null;
   let cur = 0;
@@ -53,6 +60,7 @@
     $("kWarn").textContent = (data.warnings || []).join("；");
     $("kSeek").max = String(steps().length - 1);
     renderLog();
+    buildDiceCum();
     go(0);
   }
 
@@ -83,6 +91,55 @@
       li.scrollIntoView({ block: "nearest" });
     }
     renderCount(st);
+    renderDice();
+  }
+
+  /**
+   * 骰率：雙方的攻擊骰、防禦骰，從開場累計到現在這一步（玩家 2026-12-19：「要統計雙方
+   * 攻防骰率」「要隨回合累計」）。誰攻擊看那一擲當下的 `state.atkValue.side`（atkvalue 的
+   * 座位）。帶金骰的那一邊不算 —— 跟托盤「戰鬥 › 牌譜」的骰子表同一套。
+   */
+  let diceCum = [];
+  function buildDiceCum() {
+    const pov = data.replay.pov;
+    const z = () => ({ n: 0, suc: 0 });
+    let acc = { myAtk: z(), myDef: z(), opAtk: z(), opDef: z(), rolls: 0 };
+    diceCum = steps().map((s) => {
+      const d = s.kind === "dice" ? s.state.dice : null;
+      const by = s.state.atkValue ? s.state.atkValue.side : null;
+      if (d && by) {
+        acc = JSON.parse(JSON.stringify(acc));
+        acc.rolls++;
+        // 正面＝陣列裡的 1，不用 atkSuc（技能直接加的正面只算在 atkSuc 裡，例如梅倫 +5）
+        const add = (slot, arr) => {
+          if (!Array.isArray(arr) || arr.includes(7)) return;
+          slot.n += arr.length;
+          slot.suc += arr.filter((x) => x === 1).length;
+        };
+        const mine = by === pov;
+        add(mine ? acc.myAtk : acc.opAtk, d.atkArr);
+        add(mine ? acc.opDef : acc.myDef, d.defArr);
+      }
+      return acc;
+    });
+  }
+  function renderDice() {
+    const c = diceCum[cur];
+    if (!c || c.rolls === 0) {
+      $("kDice").innerHTML = "";
+      return;
+    }
+    const pct = (x) => (x.n > 0 ? `${((x.suc / x.n) * 100).toFixed(1)}%` : "—");
+    const row = (label, x) =>
+      `<tr><td>${label}</td><td>${x.n}</td><td>${x.suc}</td><td>${pct(x)}</td></tr>`;
+    $("kDice").innerHTML =
+      `<div>骰率（到這一步，擲了 <b>${c.rolls}</b> 次）</div>` +
+      `<table><tr><th></th><th>骰數</th><th>正面</th><th>正面率</th></tr>` +
+      row("我方攻擊", c.myAtk) +
+      row("我方防禦", c.myDef) +
+      row("對手攻擊", c.opAtk) +
+      row("對手防禦", c.opDef) +
+      `</table>`;
   }
 
   /** 記牌：整疊扣掉看過的（buildReplay 已經照洗牌重算 seenIndex） */

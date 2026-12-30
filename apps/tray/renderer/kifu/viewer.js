@@ -17,6 +17,14 @@
   const W = 760;
   const H = 680;
   const SUIT_FRAME = { swd: "swd", gun: "gun", shi: "shi", mov: "mov", spe: "spe" };
+  /** 沒有花色圖（這場沒有版本快照）時的退路：顏色＋字（字跟右邊記牌表的「劍槍防移特」一樣） */
+  const SUIT_FALLBACK = {
+    swd: { label: "劍", color: "#b83a32" },
+    gun: { label: "槍", color: "#2f8a4c" },
+    shi: { label: "防", color: "#2f63b0" },
+    mov: { label: "移", color: "#b8901c" },
+    spe: { label: "特", color: "#7d3fa3" },
+  };
   /** 距離 0 近、1 中、2 遠 → 官方 RangeLetters／range_* 的格名 */
   const RANGE = ["short", "middle", "long"];
   /**
@@ -193,8 +201,15 @@
       const a = half(c, 1);
       const b = half(c, 2);
       if (!frame("ActionCardImages", "base", 0, 0)) placeholder(0, 0, "");
-      if (a) frame("ActionCardImages", SUIT_FRAME[a.suit], 0, 0);
-      if (b) frame("ActionCardImages", SUIT_FRAME[b.suit], 0, 0, { angle: 180 });
+      // 沒有快照（沒有花色圖）時自己畫：半張塗花色的顏色＋寫「劍／槍／防／移／特」
+      // （玩家 2026-12-19：「手牌要能看見數值類型，不要只有數字」）
+      if (a && !frame("ActionCardImages", SUIT_FRAME[a.suit], 0, 0)) suitFallback(a.suit);
+      if (b && !frame("ActionCardImages", SUIT_FRAME[b.suit], 0, 0, { angle: 180 })) {
+        ctx.save();
+        ctx.rotate(Math.PI);
+        suitFallback(b.suit);
+        ctx.restore();
+      }
       const font = {
         family: '"BradleyGratis", "Times New Roman", serif',
         size: 31,
@@ -210,6 +225,17 @@
         ctx.restore();
       }
       ctx.restore();
+    }
+    /** 上半張的花色（座標已經在卡片中心；下半張由呼叫端轉 180° 再叫）。 */
+    function suitFallback(suit) {
+      const s = SUIT_FALLBACK[suit];
+      if (!s) return;
+      ctx.save();
+      ctx.fillStyle = s.color;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(-26, -40, 52, 40);
+      ctx.restore();
+      plainText(s.label, 13, -27, { size: 15, weight: "bold", align: "center", stroke: 3 });
     }
     function placeholder(x, y, label) {
       ctx.save();

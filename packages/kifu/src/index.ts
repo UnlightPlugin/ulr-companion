@@ -1,9 +1,12 @@
 export {
   canonicalJson,
   isGeneratedTextureKey,
+  isKifuRoomKind,
   KIFU_FILE_FORMAT,
+  KIFU_ROOM_RULES,
   kifuDuration,
   kifuFileName,
+  kifuFileRule,
   parseKifuText,
   relativeAssetPath,
 } from "./format.js";
@@ -14,6 +17,7 @@ export type {
   KifuLine,
   KifuOrphanLine,
   KifuRecord,
+  KifuRoomKind,
   KifuSnapLine,
   KifuStartLine,
   KifuTextureEntry,

@@ -18,10 +18,13 @@ import {
   canonicalJson,
   extOf,
   isGeneratedTextureKey,
+  isKifuRoomKind,
+  KIFU_ROOM_RULES,
   kifuDuration,
   KifuFileStore,
   KifuSnapshotCache,
   kifuFileName,
+  kifuFileRule,
   parseKifuText,
   relativeAssetPath,
   sha256Hex,
@@ -118,6 +121,20 @@ describe("檔案格式", () => {
   it("檔名照時間排、不帶奇怪字元", () => {
     const name = kifuFileName("mvk-A-x/y", new Date(2026, 9, 23, 19, 6, 51).getTime(), "duel", "B");
     expect(name).toBe("20261023-190651_duel_B_mvk-A-xy.jsonl");
+    expect(kifuFileRule(name)).toBe("duel");
+    expect(kifuFileRule(kifuFileName("k", 0, null, "A"))).toBeNull();
+  });
+
+  it("四類對到模式：亞城 ranked、迪城 duel", () => {
+    expect(KIFU_ROOM_RULES).toEqual({
+      quest: "quest",
+      raid: "raid",
+      alexandria: "ranked",
+      dietherm: "duel",
+    });
+    expect(isKifuRoomKind("alexandria")).toBe(true);
+    expect(isKifuRoomKind("event")).toBe(false);
+    expect(isKifuRoomKind("toString")).toBe(false);
   });
 
   it("canonicalJson 跟鍵順序無關", () => {

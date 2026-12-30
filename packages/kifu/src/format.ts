@@ -178,6 +178,30 @@ export function kifuFileName(
   return `${stamp}_${safe(rule)}_${safe(side)}_${safe(key)}.jsonl`;
 }
 
+/** 檔名裡的模式（`kifuFileName` 的第二段；`x` 是當時沒有模式）。不用讀檔就能分類。 */
+export function kifuFileRule(fileName: string): string | null {
+  const rule = fileName.split("_")[1];
+  return rule === undefined || rule === "" || rule === "x" ? null : rule;
+}
+
+/**
+ * 牌譜清單的四類，跟牌組庫的四種房間一樣（玩家 2026-12-19：「分成四類，和牌組四類一樣，
+ * 主要是要看到打亞城的牌譜」）。2026-12-19 對過實機牌譜：亞城是 `ranked`、迪城是 `duel`
+ * （跟 room-cost 的 `type === "duel"` → 迪城同一套）。`event`（活動）不屬於任何一類，只在「全部」。
+ */
+export type KifuRoomKind = "quest" | "raid" | "alexandria" | "dietherm";
+
+export const KIFU_ROOM_RULES: Record<KifuRoomKind, string> = {
+  quest: "quest",
+  raid: "raid",
+  alexandria: "ranked",
+  dietherm: "duel",
+};
+
+export function isKifuRoomKind(value: unknown): value is KifuRoomKind {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(KIFU_ROOM_RULES, value);
+}
+
 /** 物件鍵排序後的 JSON —— 同樣內容一定得到同樣字串（算雜湊用）。 */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
