@@ -66,13 +66,13 @@ export interface SignedRelease {
 // Release notes 有寫。詳見 docs/release.md §2。
 export const CURRENT_RELEASE: SignedRelease | null = {
   manifest: {
-    version: "2.6.0",
-    url: "https://github.com/UnlightPlugin/ulr-companion/releases/download/v2.6.0/ULR-Companion-2.6.0-win.zip",
-    sha256: "d9a7d459e0fc40cc5fee4a9c0e746758bcf09a9393be1ae70624100098a63150",
-    notes: "牌譜播放器照遊戲的樣子畫；選哪些場要錄；牌組編輯滾輪翻頁",
+    version: "2.6.1",
+    url: "https://github.com/UnlightPlugin/ulr-companion/releases/download/v2.6.1/ULR-Companion-2.6.1-win.zip",
+    sha256: "12a40251cc3c4351a17da702563ab0033cbe2ffbe21c46e25e560ad8f57c92ce",
+    notes: "亞城牌譜可以上傳到 UL.GG",
   },
   signature:
-    "8QpS0yme04RJZlW2PgFyhq3BEH8Oq7MMa1pOTn2SqDJrAO9MBL8494jpGvwcZ6P0Up17AcQNavP/C3j0pWD9Cw==",
+    "MjZ0r1p+GYn5xj/HbLm92UlIC12a55S05tOLUik5xivinbszpYOa+hEqu65F9wJvcDaGl++lg1aDVzeVfMzTAQ==",
 };
 
 // 發版時把上面那行換成 `npm run release:sign` 印出來的那一段（形狀如下，
