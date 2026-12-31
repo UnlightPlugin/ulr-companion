@@ -30,7 +30,6 @@ export type KifuUploadIssue =
   | "players"
   | "gap"
   | "no_result"
-  | "one_turn"
   | "broken_line"
   | "too_large";
 
@@ -60,20 +59,16 @@ export function kifuUploadIssue(rec: KifuRecord): KifuUploadIssue | null {
   if (rec.end === null || rec.gaps.length > 0 || rec.end.lastSeq !== rec.lastSeq) return "gap";
   if (rec.events.length > MAX_EVENTS) return "too_large";
 
+  // 第 1 回合就結束的也送（玩家 2026-12-31：已請 UL.GG 改成收；收不收由對方決定，
+  // 插件這邊不先擋）
   let begun = false;
-  let turn2 = false;
   let result = false;
   for (const [, dir, name, args] of rec.events) {
     if (dir !== "in") continue;
     if (name === "game_start") begun = true;
-    else if (name === "turn_end") {
-      if (begun && Number.isInteger(args[0]) && Number(args[0]) >= 2) turn2 = true;
-    } else if (name === "result") {
+    else if (name === "result") {
       const r = (args[0] as { result?: unknown } | null | undefined)?.result;
-      if (r !== "win" && r !== "lose" && r !== "draw") continue;
-      result = true;
-      // 開場就投降的（掛機互刷）沒有可看的內容
-      if (begun && !turn2) return "one_turn";
+      if (r === "win" || r === "lose" || r === "draw") result = true;
     }
   }
   if (!begun) return "partial";
