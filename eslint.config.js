@@ -29,6 +29,7 @@ export default tseslint.config(
       "tools/build-quest-treasure.mjs",
       "tools/build-public-decks.mjs",
       "tools/ulgg/build-kifu-kit.mjs",
+      "tools/ulgg/build-art-pack.mjs",
     ],
     languageOptions: {
       globals: {

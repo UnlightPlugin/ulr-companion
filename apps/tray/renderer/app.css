@@ -332,6 +332,7 @@ input[type="range"] {
 }
 
 input[type="text"],
+input[type="password"],
 input[type="number"],
 select {
   background: #12151f;
@@ -1081,4 +1082,7 @@ footer .cell.grow {
 }
 .kifu-list td:last-child {
   text-align: right;
+}
+.kifu-list input[type="checkbox"] {
+  accent-color: var(--red);
 }

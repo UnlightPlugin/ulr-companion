@@ -87,6 +87,8 @@ export interface KifuRecord {
   snap: KifuSnapLine | null;
   /** 中間缺了哪幾批（seq 不連號） */
   gaps: number[];
+  /** 收到的最後一批（一批都沒有是 -1）。跟 `end.lastSeq` 對不上＝尾巴缺了 */
+  lastSeq: number;
 }
 
 export function parseKifuText(text: string, fallbackKey = ""): KifuRecord {
@@ -97,6 +99,7 @@ export function parseKifuText(text: string, fallbackKey = ""): KifuRecord {
     end: null,
     snap: null,
     gaps: [],
+    lastSeq: -1,
   };
   // ⚠ 同一批可能寫了兩次：兩個托盤（安裝版＋開發版）同時接著同一個遊戲時，頁面一次回報
   // 兩邊都收到（binding 同名），兩邊都往同一個檔（檔名由 key 決定）追加。照 seq 只留第一份，
@@ -137,6 +140,7 @@ export function parseKifuText(text: string, fallbackKey = ""): KifuRecord {
     expect = Math.max(expect, b.seq + 1);
     rec.events.push(...b.ev);
   }
+  rec.lastSeq = expect - 1;
   return rec;
 }
 

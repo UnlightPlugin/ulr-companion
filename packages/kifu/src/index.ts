@@ -65,3 +65,13 @@ export { localizeSteps, VIEWER_TABLES } from "./viewer-tables.js";
 export type { KifuViewerData, KifuViewerTexture } from "./viewer-data.js";
 export { mergePerspectives } from "./merge.js";
 export type { MergeResult, PeekSlot } from "./merge.js";
+export {
+  KIFU_UPLOAD_MAX_GZIP,
+  kifuGameFile,
+  kifuUploadIssue,
+  prepareKifuUpload,
+  toKifuUploadText,
+} from "./upload.js";
+export type { KifuUploadBody, KifuUploadIssue } from "./upload.js";
+export { writeKifuArtPack } from "./art-pack.js";
+export type { KifuArtPackOptions, KifuArtPackReport } from "./art-pack.js";

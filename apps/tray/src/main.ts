@@ -23,6 +23,7 @@
  * 所有仲裁規則都在 `@ulr/arbiter-engine` 裡，跟命令列跑的是同一份。
  */
 
+import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { MenuItemConstructorOptions } from "electron";
 import {
@@ -33,6 +34,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  safeStorage,
   screen,
   shell,
   Tray,
@@ -59,11 +61,19 @@ import { trayIconPng } from "./icon.js";
 import type { IconState } from "./icon.js";
 import { launchAtLoginEnabled, launchInstance, setLaunchAtLogin } from "./launch.js";
 import {
+  KIFU_ROOT,
   kifuStore,
   openKifuViewer,
   registerKifuPage,
   startOpponentHistory,
 } from "./kifu-runtime.js";
+import { KifuUploader } from "./kifu-upload.js";
+import {
+  KifuUploadSettings,
+  onKifuSaved,
+  registerKifuUploadPage,
+  type KifuUpload,
+} from "./kifu-upload-page.js";
 import { openLogFile } from "./log-file.js";
 import { readRaidBattles, writeRaidBattles } from "./raid-battle-store.js";
 import { readRaidOutcomes, writeRaidOutcomes } from "./raid-outcome-store.js";
@@ -209,6 +219,8 @@ let window: BrowserWindow | null = null;
 let engine: ArbiterEngine | null = null;
 /** 自動更新的把手。「檢查更新」鈕靠它的 `checkNow`。 */
 let updater: AutoUpdater | null = null;
+/** 牌譜上傳到 UL.GG。臨時配置沒有（它不錄牌譜，也沒有自己的設定）。 */
+let kifuUpload: KifuUpload | null = null;
 let latest: EngineStatus | null = null;
 /** 桌面版遊戲視窗標題列上的重新整理鈕（見 title-button.ts）。app ready 之後才建。 */
 let titleButton: TitleButton | null = null;
@@ -745,6 +757,7 @@ async function quit(): Promise<void> {
   if (probeTimer !== null) clearInterval(probeTimer);
   probeTimer = null;
   stopDeckRuntime();
+  kifuUpload?.uploader.stop();
   // 人數那一拍、推播線、排隊中的話把自己從佇列上拿掉（見 stopLobbyRuntime）。
   await stopLobbyRuntime();
   // ⚠ 一定要等引擎收乾淨：它會把頁面上的攔截拆掉。留著孤兒的話遊戲裡的
@@ -757,6 +770,24 @@ async function quit(): Promise<void> {
     launchInstance(profile.id);
   }
   app.quit();
+}
+
+/** 設定跟著這份配置走；排隊的狀態跟牌譜放一起（兩個托盤共用，見 kifu-upload.ts）。 */
+function openKifuUpload(): KifuUpload {
+  const settings = new KifuUploadSettings(
+    join(app.getPath("userData"), "ulgg-upload.json"),
+    safeStorage,
+  );
+  const uploader = new KifuUploader({
+    dir: join(KIFU_ROOT, "ulgg"),
+    owner: profile.id,
+    read: (file) => readFileSync(join(kifuStore().kifuDir, file), "utf8"),
+    token: () => settings.token,
+    paused: () => settings.paused,
+    setPaused: (p) => settings.setPaused(p),
+    log: (line) => log(line),
+  });
+  return { settings, uploader };
 }
 
 // 自訂 COST（載入規則、推給引擎、編輯器）→ cost-rule-runtime.ts（2026-10-18 搬出去）
@@ -772,6 +803,9 @@ function editProfile(id: string, patch: Partial<Omit<Profile, "id">>): void {
 
 app.whenReady().then(() => {
   markUsed(profile.id);
+
+  // 要等 ready 之後：safeStorage 在那之前不能用
+  if (!ephemeral) kifuUpload = openKifuUpload();
 
   engine = new ArbiterEngine({
     // 不給埠 = 只讀這個目錄的 DevToolsActivePort（標準作業流程是 `=0`）。目錄跟著
@@ -809,6 +843,7 @@ app.whenReady().then(() => {
     onPageReload: () => onDeckPageReload(),
     // 牌譜：冒煙測試（ephemeral）不落地
     ...(ephemeral ? {} : { kifuStore: kifuStore() }),
+    onKifuSaved: (saved) => onKifuSaved(kifuUpload, saved),
   });
 
   // ⚠ 要在 engine 建好之後 —— loadCostRule 會呼叫 engine.setCostOverrides()。
@@ -1094,7 +1129,10 @@ app.whenReady().then(() => {
     trayCtx,
     (file) => openKifuViewer(file, join(__dirname, "preload.cjs"), join(__dirname, "renderer")),
     join(__dirname, "renderer"),
+    kifuUpload,
   );
+  registerKifuUploadPage(ipcMain, trayCtx, kifuUpload, () => kifuStore().listFiles());
+  kifuUpload?.uploader.start();
   registerDietPage(ipcMain, trayCtx);
   registerBonusPage(ipcMain, trayCtx);
 

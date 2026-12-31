@@ -25,6 +25,13 @@ $("content").addEventListener("change", (e) => {
       renderBody();
     });
   }
+  if (t.id === "kifuUpOn")
+    return void window.ulr.kifu.upload.enable(t.checked).then(kifuUploadDone);
+  if (t.dataset.kifupick !== undefined) {
+    if (t.checked) kifuPicked.add(t.dataset.kifupick);
+    else kifuPicked.delete(t.dataset.kifupick);
+    return renderBody();
+  }
   if (t.id === "cardCounterOn") {
     return void window.ulr.kifu.counter(t.checked).then(() => {
       if (snap !== null) snap.profile.cardCounter = t.checked;
@@ -298,6 +305,10 @@ $("content").addEventListener("input", (e) => {
     }
     return;
   }
+  if (t.id === "kifuToken") {
+    kifuTokenDraft = t.value;
+    return;
+  }
   if (t.id === "edFilter") {
     edFilter = t.value;
     editing = t;
@@ -334,6 +345,29 @@ $("content").addEventListener("click", (e) => {
     });
   }
   if (btn.dataset.kifukind !== undefined) return void setKifuKind(btn.dataset.kifukind || null);
+  if (btn.id === "kifuTokenSave")
+    return void window.ulr.kifu.upload.token(kifuTokenDraft).then((s) => {
+      if (!s.error) kifuTokenDraft = "";
+      kifuUploadDone(s);
+    });
+  if (btn.id === "kifuTokenClear")
+    return void window.ulr.kifu.upload.token(null).then(kifuUploadDone);
+  if (btn.id === "kifuUpResume") return void window.ulr.kifu.upload.resume().then(kifuUploadDone);
+  if (btn.id === "kifuUpCancel") return void window.ulr.kifu.upload.cancel().then(kifuUploadDone);
+  if (btn.id === "kifuPickAll") {
+    const can = (kifuItems ?? []).filter(kifuCanUpload).map((k) => k.file);
+    const all = kifuPickedNow().length === can.length;
+    for (const f of can) {
+      if (all) kifuPicked.delete(f);
+      else kifuPicked.add(f);
+    }
+    return renderBody();
+  }
+  if (btn.id === "kifuPickSend") {
+    const files = kifuPickedNow();
+    kifuPicked.clear();
+    return void window.ulr.kifu.upload.files(files).then(kifuUploadDone);
+  }
 
   // --- 模組 › 卡面替換 ---
   if (btn.id === "modsOpen") return void window.ulr.mods.cardsOpen();

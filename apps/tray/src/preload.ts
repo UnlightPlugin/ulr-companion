@@ -281,5 +281,23 @@ contextBridge.exposeInMainWorld("ulr", {
     modes: (modes: unknown) => ipcRenderer.invoke("ulr:kifu-modes", modes),
     /** 記牌面板開不開 */
     counter: (on: boolean) => ipcRenderer.invoke("ulr:card-counter", on),
+    /**
+     * 上傳到 UL.GG。每一支都回那一塊的新狀態。
+     *
+     * ⚠ 上傳碼只進不出：畫面能存、能清，問不到內容。
+     */
+    upload: {
+      state: () => ipcRenderer.invoke("ulr:kifu-upload-state"),
+      /** 亞城打完自動傳 */
+      enable: (on: boolean) => ipcRenderer.invoke("ulr:kifu-upload-enable", on),
+      /** 存上傳碼；`null` 清掉 */
+      token: (token: string | null) => ipcRenderer.invoke("ulr:kifu-upload-token", token),
+      /** 補傳清單裡選的那幾場 */
+      files: (files: string[]) => ipcRenderer.invoke("ulr:kifu-upload-files", files),
+      /** 還沒傳的都不傳了 */
+      cancel: () => ipcRenderer.invoke("ulr:kifu-upload-cancel"),
+      /** 停住之後再試 */
+      resume: () => ipcRenderer.invoke("ulr:kifu-upload-resume"),
+    },
   },
 });

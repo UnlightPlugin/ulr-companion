@@ -12,6 +12,7 @@ function record(side: "A" | "B", events: [string, unknown[]][]): KifuRecord {
     end: null,
     snap: null,
     gaps: [],
+    lastSeq: -1,
   };
 }
 

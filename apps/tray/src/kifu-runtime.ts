@@ -36,6 +36,8 @@ import {
 import type { CardCountOpponent } from "@ulr/cdp-adapter";
 import { gameFontFiles } from "./game-fonts.js";
 import { summarize, type KifuListItem } from "./kifu-summary.js";
+import { uploadReasonText } from "./kifu-upload.js";
+import { uploadRow, type KifuUpload, type UploadRowState } from "./kifu-upload-page.js";
 import type { TrayContext } from "./tray-context.js";
 
 export const KIFU_ROOT = join(homedir(), ".ulr-companion", "battle");
@@ -210,11 +212,19 @@ export function kifuDataInline(file: string): KifuViewerData {
   });
 }
 
+/** 清單的一列加上它在 UL.GG 的狀態。 */
+export interface KifuListRow extends KifuListItem {
+  upload: UploadRowState | null;
+  /** 不能上傳的原因（給人看的）；可以傳、或不是亞城的是 null */
+  uploadWhy: string | null;
+}
+
 export function registerKifuPage(
   ipc: Pick<IpcMain, "handle">,
   ctx: TrayContext,
   open: (file: string) => void,
   rendererDir: string,
+  upload: KifuUpload | null,
 ): void {
   ipc.handle("ulr:kifu-play-ingame", async (_e, file: unknown): Promise<string> => {
     if (typeof file !== "string") return "bad-file";
@@ -227,8 +237,13 @@ export function registerKifuPage(
     else ctx.log(`✗ 遊戲裡的復盤畫面開不起來：${r}`);
     return r;
   });
-  ipc.handle("ulr:kifu-list", (_e, kind: unknown) =>
-    listKifu(200, isKifuRoomKind(kind) ? kind : null, true),
+  ipc.handle("ulr:kifu-list", (_e, kind: unknown): KifuListRow[] =>
+    listKifu(200, isKifuRoomKind(kind) ? kind : null, true).map((k) => ({
+      ...k,
+      upload: k.rule === "ranked" ? uploadRow(upload, k.file) : null,
+      uploadWhy:
+        k.rule === "ranked" && k.uploadIssue !== null ? uploadReasonText(k.uploadIssue) : null,
+    })),
   );
   ipc.handle("ulr:kifu-play", (_e, file: unknown) => {
     if (typeof file !== "string") return false;

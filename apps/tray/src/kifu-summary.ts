@@ -3,7 +3,14 @@
  * 從 kifu-runtime 拆出來 —— 那支 import electron，這支是純函式、測得到。
  */
 
-import { kifuDuration, PUBLIC_DECKS, type KifuDuration, type KifuRecord } from "@ulr/kifu";
+import {
+  kifuDuration,
+  kifuUploadIssue,
+  PUBLIC_DECKS,
+  type KifuDuration,
+  type KifuRecord,
+  type KifuUploadIssue,
+} from "@ulr/kifu";
 
 export interface KifuListItem {
   file: string;
@@ -40,6 +47,8 @@ export interface KifuListItem {
    * 防禦骰總數、攻擊骰總數、正面機率」）。帶金骰的那一邊整邊不算（金骰的成功怎麼算沒對過）。
    */
   dice: KifuDice;
+  /** 為什麼不能傳到 UL.GG；可以傳是 null */
+  uploadIssue: KifuUploadIssue | null;
 }
 
 export interface KifuDice {
@@ -189,5 +198,6 @@ export function summarize(file: string, rec: KifuRecord, bytes: number): KifuLis
     opponentCharas: ids(meta?.opponentCharaIds),
     myCharas: ids(own?.chara_card_id),
     dice,
+    uploadIssue: kifuUploadIssue(rec),
   };
 }

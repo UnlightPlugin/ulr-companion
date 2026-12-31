@@ -125,4 +125,9 @@ Light／Bold／Heavy 是中文；頁面語言跟遊戲一樣設 `en`，字形才
 
 同一場兩個座位各錄一份（`meta.roomHash` 相同）。官方的 `opponent_card` 跟對方的 `player_card` 是同一串
 事件依序 push 的，所以索引對得上；先驗證所有翻開過的牌兩邊一致才合併。補上的牌標 `peek`，
-畫在上方、跟當時看得到的分開。上傳到 Worker 互通還沒做（要部署、要決定預設）。
+畫在上方、跟當時看得到的分開。
+
+## 上傳到 UL.GG
+
+亞城的牌譜可以傳到 UL.GG 看回放（2026-12-31，預設關）。格式、佇列、美術包見
+[ulgg-kifu-upload.md](ulgg-kifu-upload.md)。

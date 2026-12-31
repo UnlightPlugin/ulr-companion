@@ -26,19 +26,22 @@ const kifuWantKind = () => (sub === "replay" ? kifuKind : null);
 
 function startKifuPolling() {
   if (kifuTimer !== null) return;
-  const tick = () => {
+  const tick = async () => {
     const kind = kifuWantKind();
-    return window.ulr.kifu.list(kind).then((items) => {
-      if (kind !== kifuWantKind()) return; // 讀的時候換了分類，下一輪再說
-      kifuItems = items;
-      kifuItemsKind = kind;
-      if (!onKifuPage()) return;
-      if (isEditing()) {
-        scheduleCatchUp();
-        return;
-      }
-      renderBody();
-    });
+    const [items, up] = await Promise.all([
+      window.ulr.kifu.list(kind),
+      window.ulr.kifu.upload.state(),
+    ]);
+    kifuUp = up;
+    if (kind !== kifuWantKind()) return; // 讀的時候換了分類，下一輪再說
+    kifuItems = items;
+    kifuItemsKind = kind;
+    if (!onKifuPage()) return;
+    if (isEditing()) {
+      scheduleCatchUp();
+      return;
+    }
+    renderBody();
   };
   kifuTick = tick;
   void tick();
@@ -162,6 +165,101 @@ function kifuModesCard() {
       渦開打時選 1 回合的，選「2 回合以上」就不會錄。下一場開始生效。</div></div>`;
 }
 
+// --- 戰鬥 › 牌譜 › 上傳到 UL.GG ---
+
+/** 主程序給的狀態（kifu-upload-page.ts 的 UploadPageState）；還沒讀到是 null */
+let kifuUp = null;
+/** 上一個動作的錯誤。另外記：重讀清單時拿到的新狀態不帶它，會一閃就不見 */
+let kifuUpError = null;
+/** 貼到一半的上傳碼：每 5 秒會重畫，不記的話剛貼的字會不見 */
+let kifuTokenDraft = "";
+/** 勾起來要補傳的檔名 */
+const kifuPicked = new Set();
+const kifuCanUpload = (k) =>
+  k.rule === "ranked" &&
+  k.uploadWhy === null &&
+  (k.upload === null || k.upload.state === "stopped");
+const kifuPickedNow = () =>
+  (kifuItems ?? []).filter((k) => kifuCanUpload(k) && kifuPicked.has(k.file)).map((k) => k.file);
+
+/** 上傳那幾支都回新的狀態：換掉、重畫，清單也馬上重讀（每一列的狀態會變） */
+function kifuUploadDone(state) {
+  kifuUp = state;
+  kifuUpError = state.error ?? null;
+  renderBody();
+  if (kifuTick !== null) void kifuTick();
+}
+
+function kifuUploadCard() {
+  const up = kifuUp;
+  if (up === null || !up.available) return "";
+  const status = [];
+  if (kifuUpError) status.push(`<span class="bad">${esc(kifuUpError)}</span>`);
+  if (up.paused)
+    status.push(
+      `<span class="warn">⚠ 停住了：${esc(up.paused)}</span> <button id="kifuUpResume">繼續</button>`,
+    );
+  if (up.enabled && !up.hasToken) status.push(`<span class="warn">還沒貼上傳碼，不會上傳。</span>`);
+  if (up.pending > 0)
+    status.push(
+      `還有 ${up.pending} 場要傳${up.waitUntil > 0 ? `，${esc(kifuWhen(up.waitUntil))} 之後再送` : ""}
+       <button id="kifuUpCancel">取消這些</button>`,
+    );
+  return `<div class="card">
+      <label class="toggle">
+        <input type="checkbox" id="kifuUpOn" ${up.enabled ? "checked" : ""} />
+        <span><b>亞歷山卓城打完，自動上傳到 UL.GG</b>
+          <div class="hint">
+            上傳的內容有<b>雙方的名字與戰前戰績、你的牌組與手牌、對手的角色卡、整場的戰鬥事件</b>。
+            在 UL.GG 上預設只有你自己看得到，保留 90 天；要不要公開，到網站上決定。<br />
+            只傳打開之後打的。以前的在下面的清單勾選補傳。
+          </div>
+        </span>
+      </label>
+      <div class="presets">
+        <input type="password" id="kifuToken" autocomplete="off" style="width:17em"
+          value="${esc(kifuTokenDraft)}"
+          placeholder="${up.hasToken ? "上傳碼已存好（要換就貼新的）" : "貼上傳碼：ulk_…"}" />
+        <button id="kifuTokenSave">儲存</button>
+        ${up.hasToken ? `<button id="kifuTokenClear">清除</button>` : ""}
+        <button data-link="https://ulgg.online/pages/kifu_token.php">到 UL.GG 產生上傳碼</button>
+        <button data-link="https://ulgg.online/pages/kifu_mine.php">我的牌譜</button>
+      </div>
+      ${status.map((s) => `<div class="hint">${s}</div>`).join("")}
+    </div>`;
+}
+
+/** 清單上方的補傳按鈕 */
+function kifuPickBar(items) {
+  if (kifuUp === null || !kifuUp.available) return "";
+  const can = items.filter(kifuCanUpload);
+  if (can.length === 0) return "";
+  const n = kifuPickedNow().length;
+  return `<div class="presets">
+      <button id="kifuPickAll">${n === can.length ? "全部不選" : `選取還沒傳的 ${can.length} 場`}</button>
+      <button id="kifuPickSend" ${n > 0 && kifuUp.hasToken ? "" : "disabled"}
+        ${kifuUp.hasToken ? "" : 'title="先貼上傳碼"'}>上傳選取的 ${n} 場到 UL.GG</button>
+    </div>`;
+}
+
+function kifuUploadCell(k) {
+  if (k.rule !== "ranked" || kifuUp === null || !kifuUp.available) return "";
+  const u = k.upload;
+  if (u?.state === "done")
+    return `<button data-link="${esc(u.url)}" title="${
+      u.matched ? "已對到 UL.GG 的對戰紀錄" : "UL.GG 還沒對到對戰紀錄，之後會自己補"
+    }">看回放</button>`;
+  if (u?.state === "sending") return "上傳中";
+  if (u?.state === "pending") return `<span class="dim">排隊中</span>`;
+  if (k.uploadWhy !== null)
+    return `<span class="dim" title="不能上傳：${esc(k.uploadWhy)}">不能傳</span>`;
+  const failed =
+    u?.state === "stopped" ? ` <span class="warn" title="${esc(u.why ?? "")}">沒傳成</span>` : "";
+  return `<label><input type="checkbox" data-kifupick="${esc(k.file)}" ${
+    kifuPicked.has(k.file) ? "checked" : ""
+  } />${failed}</label>`;
+}
+
 PAGES["battle/replay"] = () => {
   const on = snap?.profile.kifuRecord !== false;
   const toggle = `<div class="card">
@@ -193,8 +291,8 @@ PAGES["battle/replay"] = () => {
   else
     list =
       kifuDiceCard(`骰子（${kindLabel}，這 ${items.length} 場）`, items) +
-      `<div class="card"><table class="kifu-list">
-      <thead><tr><th>時間</th><th>模式</th><th>地點</th><th>對手</th><th>回合</th><th>用時</th><th>結果</th><th></th></tr></thead>
+      `<div class="card">${kifuPickBar(items)}<table class="kifu-list">
+      <thead><tr><th>時間</th><th>模式</th><th>地點</th><th>對手</th><th>回合</th><th>用時</th><th>結果</th><th>UL.GG</th><th></th></tr></thead>
       <tbody>${items
         .map(
           (k) => `<tr>
@@ -205,6 +303,7 @@ PAGES["battle/replay"] = () => {
             <td>${k.turns ?? "—"}${k.partial ? `<span class="dim" title="中途才開始錄">＊</span>` : ""}</td>
             <td>${kifuTook(k.duration)}</td>
             <td>${esc(KIFU_RESULTS[k.result] ?? (k.result ? k.result : "—"))}</td>
+            <td>${kifuUploadCell(k)}</td>
             <td><button data-kifuplay="${esc(k.file)}" ${k.snapshot ? "" : 'title="這場沒有版本快照，只能看文字"'}>播放</button>
               <button data-kifuingame="${esc(k.file)}" ${snap?.status?.connected ? "" : "disabled"}
                 title="蓋在遊戲畫面上播（戰鬥中不開）">遊戲裡</button></td>
@@ -218,6 +317,7 @@ PAGES["battle/replay"] = () => {
     head("牌譜", "錄下每一場戰鬥，事後照當時的版本與美術重播。") +
     toggle +
     (on ? kifuModesCard() : "") +
+    kifuUploadCard() +
     kinds +
     list +
     where
