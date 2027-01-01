@@ -7,7 +7,9 @@
  *   伺服器的 `timer_stop` 就是那一邊按了 OK（或時間到）。
  * - **移動**：雙方同時想，`timer_stop` 是**比較晚的那一邊**。我的時刻有 `player_ready`；
  *   `timer_stop` 比我晚的話就是對手的時刻，不然只知道對手比我早（`exact: false`）：落在他最後一次
- *   動牌與我按下之間，取中間當估計。整個不算的話，平均只剩他比我慢的那幾次，會冤枉人。
+ *   動牌與我按下之間。`ms` 給**他最後一次動牌**的時刻（下限，畫成「≥X 秒」；玩家 2027-01-01：
+ *   排完牌多半就按了，比取中間準）；整個階段沒動牌的是 0（畫成「比你早」，不算進平均）。
+ *   整個不算的話，平均只剩他比我慢的那幾次，會冤枉人。
  * - `timerPause`～`timerResume`（事件卡、特效）倒數是停的，不算。
  *
  * 對手的時刻是「伺服器通知到我這邊」的時刻，含網路延遲（零點幾秒）。
@@ -18,7 +20,7 @@ import type { KifuEvent } from "@ulr/cdp-adapter";
 export interface KifuThink {
   phase: "move" | "attack" | "defense";
   who: "me" | "opponent";
-  /** 花了多久（扣掉倒數暫停）。`exact` 是 false 時是估計 */
+  /** 花了多久（扣掉倒數暫停）。`exact` 是 false 時是下限（他最後一次動牌），0＝不知道 */
   ms: number;
   /** false＝對手比我早按，不知道確切時刻 */
   exact: boolean;
@@ -26,8 +28,15 @@ export interface KifuThink {
   timeout: boolean;
   /** 移動階段比對方先按 OK；攻防是輪流的、或我方燒線看不出來的是 null */
   first: boolean | null;
-  /** 按下去的時刻（牌譜的時間戳） */
+  /** 按下去的時刻（牌譜的時間戳）。對手比我早按的是倒數停下來（我按下）的時刻 */
   at: number;
+  /** 輪到他、開始想的時刻 */
+  from: number;
+  /**
+   * 想到什麼時候（播放器畫「還在想」用）。通常跟 `at` 一樣；對手比我早按的只知道他最後一次動牌，
+   * 就到那時為止（沒動過牌＝`from`，不畫）
+   */
+  until: number;
 }
 
 /**
@@ -47,8 +56,9 @@ export function kifuThinkTimes(events: readonly KifuEvent[]): KifuThink[] {
   let pausedAt: number | null = null;
   /** 我按下之前暫停了多久 */
   let pausedAtReady = 0;
-  /** 對手這一手最後一次動牌花掉的時間 */
+  /** 對手這一手最後一次動牌花掉的時間、那一刻 */
   let moved = 0;
+  let movedAt: number | null = null;
 
   const start = (phase: KifuThink["phase"], who: "me" | "opponent" | "both", from: number) => {
     open = { phase, who, from };
@@ -57,6 +67,7 @@ export function kifuThinkTimes(events: readonly KifuEvent[]): KifuThink[] {
     pausedAt = null;
     pausedAtReady = 0;
     moved = 0;
+    movedAt = null;
   };
 
   let side: "attack" | "defense" | null = null;
@@ -77,7 +88,10 @@ export function kifuThinkTimes(events: readonly KifuEvent[]): KifuThink[] {
     } else if (name === "phase_defense_start") {
       if (side !== null) start("defense", side === "attack" ? "opponent" : "me", t);
     } else if (name === "card_submit_opponent" || name === "card_rotate_opponent") {
-      if (open !== null) moved = Math.max(0, t - (open as { from: number }).from - paused);
+      if (open !== null) {
+        moved = Math.max(0, t - (open as { from: number }).from - paused);
+        movedAt = t;
+      }
     } else if (name === "timerPause") pausedAt ??= t;
     else if (name === "timerResume") {
       if (pausedAt !== null) paused += t - pausedAt;
@@ -99,6 +113,8 @@ export function kifuThinkTimes(events: readonly KifuEvent[]): KifuThink[] {
           timeout: ready === null,
           first: iWasFirst,
           at,
+          from,
+          until: at,
         });
       }
       if (who !== "me") {
@@ -107,11 +123,13 @@ export function kifuThinkTimes(events: readonly KifuEvent[]): KifuThink[] {
         out.push({
           phase,
           who: "opponent",
-          ms: exact ? all : Math.round((Math.min(moved, all) + all) / 2),
+          ms: exact ? all : Math.min(moved, all),
           exact,
           timeout: exact && all >= FULL_MS,
           first: iWasFirst === null ? null : !iWasFirst,
           at: t,
+          from,
+          until: exact ? t : (movedAt ?? from),
         });
       }
     }
@@ -123,7 +141,7 @@ export interface KifuThinkAverage {
   n: number;
   /** 平均；一次都沒有是 null */
   ms: number | null;
-  /** 有幾次是估計的 */
+  /** 有幾次只知道下限（平均也就只是下限） */
   guessed: number;
 }
 
@@ -145,7 +163,8 @@ export function summarizeThink(
 ): KifuThinkSummary {
   const mine = list.filter((x) => x.who === who);
   const average = (phase: KifuThink["phase"]): KifuThinkAverage => {
-    const xs = mine.filter((x) => x.phase === phase);
+    // 比我早按、又整個階段沒動牌的：連下限都沒有，不算
+    const xs = mine.filter((x) => x.phase === phase && (x.exact || x.ms > 0));
     return {
       n: xs.length,
       ms: xs.length === 0 ? null : xs.reduce((sum, x) => sum + x.ms, 0) / xs.length,

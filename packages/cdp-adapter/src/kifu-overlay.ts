@@ -80,9 +80,25 @@ export function buildKifuOverlayScript(options: KifuOverlayOptions): string {
       while (i > 0 && i < steps.length - 1 && steps[i].kind !== "turn") i += dir;
       go(i);
     }
+    // 播放中倒數在跑的那一步，兩步之間照比例往前推，出牌階段的線跟著出牌動作縮下去
+    var frameId = null;
+    function follow(i) {
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = null;
+      var tm = steps[i].state.timer;
+      if (!tm || !tm.on || i + 1 >= steps.length) return;
+      var gap = steps[i + 1].ms - steps[i].ms, t0 = performance.now();
+      function loop() {
+        if (cur !== i || !timer) return;
+        v.show(i, Math.min(gap, (performance.now() - t0) * gap / 900));
+        frameId = requestAnimationFrame(loop);
+      }
+      frameId = requestAnimationFrame(loop);
+    }
     function play() {
       if (timer) { clearInterval(timer); timer = null; return; }
-      timer = setInterval(function () { if (cur >= steps.length - 1) { clearInterval(timer); timer = null; return; } go(cur + 1); }, 900);
+      timer = setInterval(function () { if (cur >= steps.length - 1) { clearInterval(timer); timer = null; return; } go(cur + 1); follow(cur); }, 900);
+      follow(cur);
     }
     function onKey(e) {
       var k = e.key;

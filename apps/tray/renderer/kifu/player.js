@@ -86,11 +86,13 @@
 
   const secs = (ms) => (ms / 1000).toFixed(1);
 
-  /** 一手花了幾秒；燒線、20 秒以上標顏色，不確定的寫「約」 */
+  /** 一手花了幾秒；燒線、20 秒以上標顏色。比你早按的只知道下限（他最後一次動牌） */
   function thinkText(x) {
     if (x.timeout) return `<b class="k-burn" title="時間到都沒按 OK">燒線</b>`;
     if (!x.exact)
-      return `<span title="他比你早按，確切時刻不知道，用估計的">約 ${secs(x.ms)}</span>`;
+      return x.ms > 0
+        ? `<span title="他比你早按，伺服器不通知確切時刻；這是他最後一次動牌的時間">≥${secs(x.ms)}</span>`
+        : `<span title="他比你早按，而且沒動牌，不知道是幾秒">比你早</span>`;
     return x.ms >= 20000 ? `<b class="k-burn">${secs(x.ms)}</b>` : secs(x.ms);
   }
 
@@ -106,7 +108,7 @@
         ? "—"
         : x.guessed === 0
           ? secs(x.ms)
-          : `<span title="${x.n} 次裡有 ${x.guessed} 次他比你早按，確切時刻不知道，用估計的">約 ${secs(x.ms)}</span>`;
+          : `<span title="${x.n} 次裡有 ${x.guessed} 次他比你早按，只知道他最後一次動牌的時間，平均是下限">≥${secs(x.ms)}</span>`;
     const row = (label, s) =>
       `<tr><td>${esc(label)}</td><td>${avg(s.move)}</td><td>${avg(s.attack)}</td><td>${avg(s.defense)}</td><td>${s.first} 次</td><td>${s.maxMs === null ? "—" : secs(s.maxMs)}</td><td>${s.timeouts > 0 ? `<b class="k-burn">${s.timeouts} 次</b>` : "0"}</td></tr>`;
     $("kThink").innerHTML =
@@ -265,26 +267,57 @@
       `<table><tr><th>種類</th><th>張</th><th>合計</th><th style="text-align:left">數字×張</th></tr>${rows.join("")}</table>`;
   }
 
+  /** 倒數在跑的那一步（出牌階段）：照實際時間播時不截成 4 秒，線才跟真的遊戲一樣跑完 */
+  const timerRunning = (i) => {
+    const t = steps()[i] && steps()[i].state.timer;
+    return t !== null && t !== undefined && t.on;
+  };
   function delayFor(i) {
     const sp = Number($("kSpeed").value);
     if (sp > 0) return sp;
     const s = steps();
     if (i + 1 >= s.length) return 800;
-    return Math.max(60, Math.min(4000, s[i + 1].ms - s[i].ms));
+    const cap = timerRunning(i) ? 32000 : 4000;
+    return Math.max(60, Math.min(cap, s[i + 1].ms - s[i].ms));
+  }
+  /**
+   * 播放中兩步之間：倒數在跑的話每一格往前推（等比例：這一步到下一步的牌譜時間攤在等待的時間裡），
+   * 出牌階段的線就跟著出牌動作一路縮下去。
+   */
+  let frameId = null;
+  function follow(i, delay) {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
+    if (!timerRunning(i) || i + 1 >= steps().length) return;
+    const gap = steps()[i + 1].ms - steps()[i].ms;
+    const t0 = performance.now();
+    const loop = () => {
+      if (cur !== i || timer === null) return;
+      viewer.show(i, Math.min(gap, ((performance.now() - t0) * gap) / delay));
+      frameId = requestAnimationFrame(loop);
+    };
+    frameId = requestAnimationFrame(loop);
   }
   function play() {
     if (timer !== null) return stop();
     $("kPlay").textContent = "⏸";
+    const wait = () => {
+      const d = delayFor(cur);
+      timer = setTimeout(tick, d);
+      follow(cur, d);
+    };
     const tick = () => {
       if (cur >= steps().length - 1) return stop();
       go(cur + 1);
-      timer = setTimeout(tick, delayFor(cur));
+      wait();
     };
-    timer = setTimeout(tick, delayFor(cur));
+    wait();
   }
   function stop() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
     $("kPlay").textContent = "▶";
   }
   function turnJump(dir) {

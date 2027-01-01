@@ -23,6 +23,8 @@
   const W = 760;
   const H = 680;
   const SUIT_FRAME = { swd: "swd", gun: "gun", shi: "shi", mov: "mov", spe: "spe" };
+  /** 燒線的特效畫幾秒（牌譜時間，從倒數停下那一刻算） */
+  const BURN_MS = 3000;
   /** 沒有花色圖（這場沒有版本快照）時的退路：顏色＋字（字跟右邊記牌表的「劍槍防移特」一樣） */
   const SUIT_FALLBACK = {
     swd: { label: "劍", color: "#b83a32" },
@@ -101,6 +103,13 @@
     let zones = [];
     let pointer = null;
     let shown = 0;
+    /** 這一步之後又推進了幾毫秒（播放時倒數線照時間跑，見 show） */
+    let shownDt = 0;
+    /** 這一格畫的是哪一刻（牌譜時間戳）：這一步的時刻＋shownDt */
+    let clock = 0;
+    /** 這一格有會動的東西（紅框閃、轉圈）→ 下一格再畫一次 */
+    let animate = false;
+    let raf = null;
     let open = null;
     /** 牌堆剩牌的框開著沒（換步時跟著更新） */
     let deckOpen = false;
@@ -1012,11 +1021,35 @@
       if (move) drawMove(st);
     }
 
-    /** 出牌倒數（官方 66299）：左右兩條往中間縮，顏色從藍到紅 */
+    /** 這一刻倒數還剩幾毫秒（`clock` 是兩步之間推進到的時刻） */
+    function timerLeft(st) {
+      const { left: from, at, on, stopAt } = st.timer;
+      // 推到伺服器停倒數的那一刻就停（有人按了 OK），不跑過頭
+      const upto = typeof stopAt === "number" ? Math.min(clock, stopAt) : clock;
+      return on ? from - (upto - at) : from;
+    }
+    /** 這一刻倒數還在走（還沒人按、沒暫停） */
+    function timerRunning(st) {
+      const t = st.timer;
+      return !!t && t.on && !(typeof t.stopAt === "number" && clock >= t.stopAt);
+    }
+
+    /**
+     * 出牌倒數（官方 66299）：左右兩條往中間縮，顏色從藍到紅。
+     * 過了 20 秒紅色底框開始閃（官方：delay 20000、800ms Power1 yoyo、一直重複）；
+     * 燒到底（時間到還有人沒按）紅框亮著不閃 —— 官方在那一刻收掉倒數，這是播放器加的。
+     */
     function drawTimer(st, y) {
-      const { left: from, at, on } = st.timer;
-      const left = Math.max(0, on ? from - (st.t - at) : from);
+      const raw = timerLeft(st);
+      const left = Math.max(0, raw);
       frame("phase_timer_base", undefined, 380, y);
+      if (raw <= 0 || burnedNow(st).length > 0) frame("phase_timer_base_red", undefined, 380, y);
+      else if (timerRunning(st) && 30000 - left >= 20000) {
+        const p = (performance.now() % 1600) / 800;
+        const k = p < 1 ? p : 2 - p;
+        frame("phase_timer_base_red", undefined, 380, y, { alpha: 1 - (1 - k) * (1 - k) });
+        animate = true;
+      }
       const w = 353 * Math.min(1, left / 30000);
       ctx.save();
       ctx.fillStyle = `hsl(${Math.trunc((left / 30000) * 240)}, 100%, 50%)`;
@@ -1091,8 +1124,55 @@
       if (st.dice) drawDice(st);
     }
 
+    /** 剛燒線的（時間到才停下的那幾秒），`who` 的清單 */
+    function burnedNow(st) {
+      if (!st.think) return [];
+      const out = [];
+      for (const who of ["me", "opponent"])
+        for (const t of Object.values(st.think[who] || {}))
+          if (t && t.timeout && clock - t.at >= 0 && clock - t.at < BURN_MS) out.push(who);
+      return out;
+    }
+
+    /**
+     * 想很久的人頭上放官方的 think_icon（換角等對方時那個轉圈箭頭＋「Thinking Time」，官方
+     * 987.js：站姿立繪 y-20、我方 2.5 秒一圈、對手 3 秒）：想超過 25 秒開始轉；燒線那幾秒停住，
+     * 底下寫「燒線」。
+     */
+    function drawThinkIcons(st) {
+      const d = typeof st.distance === "number" ? st.distance : 1;
+      const spot = { me: 288 - 104 * d, opponent: 472 + 104 * d };
+      const burned = burnedNow(st);
+      const thinking = (st.thinking || []).filter((x) => clock < x.until).map((x) => x.who);
+      const slow = timerRunning(st) && 30000 - timerLeft(st) >= 25000;
+      for (const who of ["me", "opponent"]) {
+        const x = spot[who];
+        if (burned.includes(who)) {
+          frame("think_icon", "arrow", x, 320);
+          frame("think_icon", "text", x, 320);
+          const on = performance.now() % 600 < 400;
+          text("燒線", x, 400, {
+            family: "font_heavy",
+            size: 30,
+            stroke: 4,
+            ox: 0.5,
+            color: on ? "#ff3b2f" : "#ffb347",
+          });
+          animate = true;
+        } else if (slow && thinking.includes(who)) {
+          const period = who === "me" ? 2500 : 3000;
+          frame("think_icon", "arrow", x, 320, {
+            angle: -((performance.now() % period) / period) * 360,
+          });
+          frame("think_icon", "text", x, 320);
+          animate = true;
+        }
+      }
+    }
+
     /** 這回合雙方每一手按 OK 花幾秒：我方在左、對手在右（官方沒有這塊，選了場地兩側的空處） */
     function drawThink(st) {
+      drawThinkIcons(st);
       if (!st.think) return;
       const side = (seat, now, x, ox) => {
         const phases = [
@@ -1108,11 +1188,23 @@
         text("思考時間", x, top, { ...font, size: 11, color: "#ccc" });
         phases.forEach(([label, t], i) => {
           const sec = (t.ms / 1000).toFixed(1);
-          const said = t.timeout ? "燒線" : `${t.exact ? "" : "約 "}${sec} 秒`;
-          const slow = t.timeout || (t.exact && t.ms >= 20000);
+          const said = t.timeout
+            ? "燒線"
+            : t.exact
+              ? `${sec} 秒`
+              : t.ms > 0
+                ? `≥${sec} 秒`
+                : "比你早";
+          // 20 秒起橘（官方紅框開始閃的時候）、25 秒起紅、燒線紅
+          const color =
+            t.timeout || (t.exact && t.ms >= 25000)
+              ? "#ff5a4a"
+              : t.exact && t.ms >= 20000
+                ? "#ffb347"
+                : "#fff";
           text(`${label} ${said}${t.first === true ? "・先" : ""}`, x, top + 18 + i * 18, {
             ...font,
-            color: slow ? "#ffb347" : "#fff",
+            color,
           });
         });
       };
@@ -1166,11 +1258,20 @@
       ctx.restore();
     }
 
-    function show(i) {
+    /**
+     * 畫第 i 步。`dt`：這一步之後又過了幾毫秒（牌譜時間）—— 播放時兩步之間一直往前推，倒數線就
+     * 跟真的遊戲一樣跑；只影響倒數與「想很久」的特效，其他照這一步。
+     */
+    function show(i, dt) {
       const step = replay.steps[Math.max(0, Math.min(i, replay.steps.length - 1))];
       if (!step) return;
       const st = step.state;
       shown = i;
+      shownDt = dt || 0;
+      clock = st.t + shownDt;
+      animate = false;
+      if (raf !== null) cancelAnimationFrame(raf);
+      raf = null;
       zones = [];
       const hidden = mainChara(st.sides[opp])?.known === false;
       // 思源宋體照語言換字形；遊戲頁面是 lang="en"，跟著它才是同一套字形
@@ -1200,6 +1301,11 @@
         open.popup();
         zones = base;
       }
+      if (animate && typeof requestAnimationFrame === "function")
+        raf = requestAnimationFrame(() => {
+          raf = null;
+          show(shown, shownDt);
+        });
     }
 
     function at(list, p) {
@@ -1217,7 +1323,7 @@
       const z = at(zones, p);
       const same = (a, b) =>
         a === b || (a && b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
-      if (!same(z, open)) show(shown);
+      if (!same(z, open)) show(shown, shownDt);
       return open !== null;
     }
 
@@ -1227,7 +1333,7 @@
       if (!deckOpen && !(onDeck && replay.deck)) return false;
       deckOpen = !deckOpen;
       pointer = p;
-      show(shown);
+      show(shown, shownDt);
       return true;
     }
 

@@ -27,21 +27,41 @@ describe("按 OK 花多久", () => {
     ]);
   });
 
-  it("移動：對手先按，取他最後動牌與我按下的中間，標成估計", () => {
+  it("移動：對手先按，取他最後一次動牌（下限），不當成確切的", () => {
     const e = ev(
       [10, "endDrawPhase"],
-      [14, "card_submit_opponent", [1, true]],
+      [12, "card_submit_opponent", [1, true]],
+      [14, "card_rotate_opponent", [1, true]],
       [20, ">player_ready"],
       [20.1, "timer_stop"],
     );
     const list = kifuThinkTimes(e);
-    expect(list[1]).toMatchObject({ who: "opponent", ms: 7050, exact: false, timeout: false });
+    expect(list[1]).toMatchObject({ who: "opponent", ms: 4000, exact: false, timeout: false });
+    // 播放器畫「還在想」到他最後一次動牌為止；我到按下為止
+    expect(list.map((x) => [x.who, x.from, x.until])).toEqual([
+      ["me", 10000, 20000],
+      ["opponent", 10000, 14000],
+    ]);
     expect(summarizeThink(list, "opponent")).toMatchObject({
-      move: { n: 1, ms: 7050, guessed: 1 },
+      move: { n: 1, ms: 4000, guessed: 1 },
       attack: { n: 0, ms: null, guessed: 0 },
       maxMs: null,
       timeouts: 0,
     });
+  });
+
+  it("移動：對手先按又整個階段沒動牌，不知道是幾秒（0），不算進平均", () => {
+    const e = ev(
+      [10, "endDrawPhase"],
+      [20, ">player_ready"],
+      [20.1, "timer_stop"],
+      [30, "endDrawPhase"],
+      [33, ">player_ready"],
+      [36, "timer_stop"],
+    );
+    const list = kifuThinkTimes(e);
+    expect(list[1]).toMatchObject({ who: "opponent", ms: 0, exact: false });
+    expect(summarizeThink(list, "opponent").move).toEqual({ n: 1, ms: 6000, guessed: 0 });
   });
 
   it("移動階段誰先按；攻防不算、我方燒線時看不出來", () => {

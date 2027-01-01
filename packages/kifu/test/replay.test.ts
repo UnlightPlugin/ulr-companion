@@ -264,14 +264,23 @@ describe("逐步盤面", () => {
       const { timer, t } = r.steps.at(k)!.state;
       return timer && (timer.on ? timer.left - (t - timer.at) : timer.left);
     };
-    expect(left(-5)).toBe(30_000);
-    expect(left(-4)).toBe(25_000);
-    expect(left(-3)).toBe(24_500);
-    expect(r.steps.at(-3)!.state.answering).toBe(false);
+    expect(left(-6)).toBe(30_000);
+    expect(left(-5)).toBe(25_000);
+    expect(left(-4)).toBe(24_500);
+    expect(r.steps.at(-4)!.state.answering).toBe(false);
+    // 輪到後手自成一步（播放時後手那段倒數線才有地方跑）
+    expect(r.steps.at(-3)!.text).toBe("輪到對手出牌");
+    expect(left(-3)).toBe(30_000);
+    expect(r.steps.at(-3)!.state.answering).toBe(true);
     expect(left(-2)).toBe(28_000);
     expect(r.steps.at(-2)!.state.answering).toBe(true);
     expect(left(-1)).toBeNull();
     expect(r.steps.at(-1)!.state.answering).toBe(false);
+    // 在走的那幾步記下一次停下的時刻；後手那段之後沒再停過
+    const stopAt = (k: number) => r.steps.at(k)!.state.timer?.stopAt;
+    expect(stopAt(-6)).toBe(r.steps.at(-6)!.state.t + 4_000);
+    expect(stopAt(-5)).toBe(r.steps.at(-5)!.state.t + 500);
+    expect(stopAt(-3)).toBeNull();
   });
 
   it("對手換上場的角色就算亮相（伺服器的 known 整場不變），下場後也還看得到", () => {

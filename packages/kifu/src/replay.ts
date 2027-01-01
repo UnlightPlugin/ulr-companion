@@ -113,8 +113,12 @@ export interface ReplayState {
   battleRound: number | null;
   /** 攻擊／防禦階段輪到後手那邊了（官方 phase_defense_start：換臉、重新倒數） */
   answering: boolean;
-  /** 出牌倒數：`at` 那一刻剩 `left` 毫秒，`on` 才在走。沒有倒數的階段是 null */
-  timer: { left: number; at: number; on: boolean } | null;
+  /**
+   * 出牌倒數：`at` 那一刻剩 `left` 毫秒，`on` 才在走。沒有倒數的階段是 null。
+   * `stopAt`：在走的話，下一次停（有人按 OK、暫停）是什麼時候 —— 播放時兩步之間推進倒數線，
+   * 推到這裡就停，不會跑過頭；之後沒再停過是 null
+   */
+  timer: { left: number; at: number; on: boolean; stopAt?: number | null } | null;
   distance: number | null;
   initiative: Seat | null;
   deckLeft: number;
@@ -133,6 +137,11 @@ export interface ReplayState {
   result: unknown;
   /** 這回合到目前為止，雙方每一手按 OK 花多久。對手不是真人的（任務、渦）是 null */
   think: TurnThink | null;
+  /**
+   * 這一步時還沒按 OK 的（播放器畫「想很久」的特效用）。`until` 是他按下的時刻（牌譜時間戳），
+   * 兩步之間照時間推進時拿來判斷還在不在想。
+   */
+  thinking: { who: KifuThink["who"]; until: number; timeout: boolean }[];
   /** 牌堆裡剩哪些牌（`hindsight.ts` 打完之後才推得出來；沒推的、推不出來的是 null） */
   deckRest: DeckRest | null;
 }
@@ -287,7 +296,6 @@ const SILENT = new Set([
   "timer_stop",
   "timerPause",
   "timerResume",
-  "phase_defense_start",
   "skillbase",
   "passivebase",
   "restrict_action",
@@ -339,6 +347,7 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     atkValue: null,
     result: null,
     think: null,
+    thinking: [],
     deckRest: null,
   };
   const steps: ReplayStep[] = [];
@@ -546,6 +555,14 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
         st.result = a[0] ?? null;
         push(i, "result", null, "戰鬥結束");
         return;
+      case "phase_defense_start": {
+        // 輪到後手：換臉、重新倒數。自成一步，播放時後手那一段倒數線才有地方跑
+        st.answering = true;
+        startTimer();
+        const meNow = st.phase === "DefensePhaseA";
+        push(i, "phase", meNow ? pov : opp, `輪到${meNow ? "我方" : "對手"}出牌`);
+        return;
+      }
       case "endDrawPhase":
         // 官方不為移動階段送 phase_start：DrawPhaseA.phase_end() 自己切過去（949.js）
         st.phase = "MovePhaseA";
@@ -751,9 +768,6 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     } else if (name === "defense_value") {
       if (atk) them().defense = num(a[0]);
       else if (def) me().defense = num(a[0]);
-    } else if (name === "phase_defense_start") {
-      st.answering = true;
-      startTimer();
     } else if (name === "timerPause" || name === "timer_stop") {
       if (st.timer?.on === true)
         st.timer = { left: st.timer.left - (st.t - st.timer.at), at: st.t, on: false };
@@ -781,8 +795,23 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     last.state.litPassives = structuredClone(st.litPassives);
   }
 
+  fillTimerStops(steps, events);
   if (isPvpRule(meta.rule)) fillThink(steps, kifuThinkTimes(events), t0);
   return { pov, opp, meta, steps, unknown: [...unknown].sort(), observed, revealed, turned };
+}
+
+/** 倒數在走的每一步補上「下一次停下」的時刻（見 ReplayState.timer.stopAt） */
+function fillTimerStops(steps: ReplayStep[], events: readonly KifuEvent[]): void {
+  const stops = events
+    .filter(([, dir, name]) => dir === "in" && (name === "timer_stop" || name === "timerPause"))
+    .map(([t]) => t);
+  let k = 0;
+  for (const s of steps) {
+    const timer = s.state.timer;
+    if (timer === null || !timer.on) continue;
+    while (k < stops.length && stops[k]! < s.state.t) k++;
+    s.state.timer = { ...timer, stopAt: stops[k] ?? null };
+  }
 }
 
 /** 每一步補上這回合的思考時間（要看後面的事件才知道，所以最後才補）。換回合就清空。 */
@@ -798,6 +827,13 @@ function fillThink(steps: ReplayStep[], list: readonly KifuThink[], t0: number):
       now = { ...now, [x.who]: { ...now[x.who], [x.phase]: x } };
     }
     s.state.think = now;
+    // 還在想的：已經輪到他、還沒按（清單照按下的時刻排，從 next 往後看同一個階段的就夠）
+    const t = s.ms + t0;
+    s.state.thinking = [];
+    for (let k = next; k < list.length && list[k]!.from <= t; k++) {
+      const x = list[k]!;
+      if (t < x.until) s.state.thinking.push({ who: x.who, until: x.until, timeout: x.timeout });
+    }
   }
 }
 
