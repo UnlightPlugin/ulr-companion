@@ -14,6 +14,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { isArtToken } from "./kifu-art-upload.js";
 import {
   isUploadToken,
   uploadPauseText,
@@ -36,26 +37,54 @@ interface SettingsFile {
   /** 加密過的上傳碼（base64） */
   token: string | null;
   paused: UploadPause | null;
+  /** 素材貢獻（kifu-art-page.ts）的素材碼，一樣加密 */
+  artToken: string | null;
+  art: ArtSettings;
+}
+
+export interface ArtSettings {
+  /** 有新素材就送審。打開＝玩家確認有權提供 */
+  enabled: boolean;
+  /** 上次動手是什麼時候 */
+  triedAt: number;
+  /** 上次送審的內容雜湊 */
+  lastBody: string | null;
 }
 
 export class KifuUploadSettings {
   #path: string;
   #box: SecretBox;
-  #data: SettingsFile = { enabled: false, token: null, paused: null };
+  #data: SettingsFile = {
+    enabled: false,
+    token: null,
+    paused: null,
+    artToken: null,
+    art: { enabled: false, triedAt: 0, lastBody: null },
+  };
   #token: string | null = null;
+  #artToken: string | null = null;
 
   constructor(path: string, box: SecretBox) {
     this.#path = path;
     this.#box = box;
     try {
       const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<SettingsFile>;
-      const token = typeof raw.token === "string" ? this.#open(raw.token) : null;
+      const token = typeof raw.token === "string" ? this.#open(raw.token, isUploadToken) : null;
       this.#token = token;
+      const artToken =
+        typeof raw.artToken === "string" ? this.#open(raw.artToken, isArtToken) : null;
+      this.#artToken = artToken;
       this.#data = {
         // 預設關：只認明確存過的 true
         enabled: raw.enabled === true,
         token: token === null ? null : raw.token!,
         paused: typeof raw.paused?.status === "number" ? raw.paused : null,
+        artToken: artToken === null ? null : raw.artToken!,
+        art: {
+          enabled: raw.art?.enabled === true,
+          triedAt: typeof raw.art?.triedAt === "number" ? raw.art.triedAt : 0,
+          lastBody: typeof raw.art?.lastBody === "string" ? raw.art.lastBody : null,
+        },
       };
     } catch {
       // 還沒設定過
@@ -63,10 +92,10 @@ export class KifuUploadSettings {
   }
 
   /** 解不開（換了 Windows 帳號、userData 重建過）就當沒有，請玩家重貼。 */
-  #open(sealed: string): string | null {
+  #open(sealed: string, valid: (v: unknown) => v is string): string | null {
     try {
       const t = this.#box.decryptString(Buffer.from(sealed, "base64"));
-      return isUploadToken(t) ? t : null;
+      return valid(t) ? t : null;
     } catch {
       return null;
     }
@@ -104,6 +133,27 @@ export class KifuUploadSettings {
     this.#save({ token: this.#box.encryptString(token).toString("base64"), paused: null });
     this.#token = token;
     return null;
+  }
+
+  get art(): Readonly<ArtSettings> {
+    return this.#data.art;
+  }
+  get artToken(): string | null {
+    return this.#artToken;
+  }
+  setArt(patch: Partial<ArtSettings>): void {
+    this.#save({ art: { ...this.#data.art, ...patch } });
+  }
+  /** 存素材碼；回錯誤訊息，成功回 null。 */
+  setArtToken(token: string): string | null {
+    if (!this.#box.isEncryptionAvailable()) return "這台電腦的系統加密不能用，素材碼沒有存";
+    this.#save({ artToken: this.#box.encryptString(token).toString("base64") });
+    this.#artToken = token;
+    return null;
+  }
+  clearArtToken(): void {
+    this.#save({ artToken: null, art: { ...this.#data.art, enabled: false } });
+    this.#artToken = null;
   }
 
   /** 忘掉上傳碼，自動上傳一起關。 */

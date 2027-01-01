@@ -7,12 +7,25 @@
 
 import { borrowTextures } from "./borrow.js";
 import { countDeck } from "./counter.js";
-import { kifuDuration, type KifuDuration, type KifuTextureEntry } from "./format.js";
+import {
+  isPvpRule,
+  kifuCost,
+  kifuDuration,
+  type KifuDuration,
+  type KifuTextureEntry,
+} from "./format.js";
 import { PUBLIC_DECKS, type PublicDeck } from "./public-decks.js";
+import { applyHindsight } from "./hindsight.js";
 import { mergePerspectives } from "./merge.js";
 import { buildReplay, type Replay } from "./replay.js";
 import type { KifuFileStore } from "./store.js";
-import { localizeSteps, VIEWER_TABLES } from "./viewer-tables.js";
+import {
+  kifuThinkTimes,
+  summarizeThink,
+  type KifuThink,
+  type KifuThinkSummary,
+} from "./think-time.js";
+import { charaLabels, localizeSteps, VIEWER_TABLES } from "./viewer-tables.js";
 
 export interface KifuViewerTexture {
   /** 來源圖（呼叫端換成網址；沒存到是 null） */
@@ -26,6 +39,12 @@ export interface KifuViewerData {
   replay: Replay;
   /** 這場打了多久 */
   duration: KifuDuration | null;
+  /** 亞城打幾 C（其他模式 null） */
+  cost: number | null;
+  /** 雙方出戰的角色（「蕾塔 R1」） */
+  charas: { own: string[]; opponent: string[] };
+  /** 雙方按 OK 花多久（`at` 是距開場毫秒）；對手不是真人的（任務、渦）是 null */
+  think: { list: KifuThink[]; me: KifuThinkSummary; opponent: KifuThinkSummary } | null;
   textures: Record<string, KifuViewerTexture>;
   /** 當時的資料表（立繪原點、狀態名稱、技能名） */
   tables: Record<string, unknown>;
@@ -89,11 +108,12 @@ export function buildViewerData(
     const m = mergePerspectives(replay, other);
     if (m.ok) {
       replay = m.replay;
-      warnings.push(`已合併對方視角：對手當時蓋著的 ${m.filled} 張牌畫在上方（半透明）`);
+      warnings.push("已合併對方視角：對手的牌全部看得到");
     } else {
       warnings.push(`有對方視角的牌譜，但合併不起來（${m.reason}）`);
     }
   }
+  applyHindsight(replay);
 
   const textures: Record<string, KifuViewerTexture> = {};
   const fonts: Record<string, string> = {};
@@ -131,10 +151,29 @@ export function buildViewerData(
   const stage = meta.stage;
   const deck = stage !== null ? (PUBLIC_DECKS[stage] ?? null) : null;
   const check = stage !== null ? countDeck(stage, replay.observed, [], 0, 0) : null;
+  // 時刻換成距開場毫秒，跟 `steps[].ms` 同一個起點
+  const t0 = rec.events[0]?.[0] ?? 0;
+  const think = kifuThinkTimes(rec.events).map((x) => ({ ...x, at: x.at - t0 }));
   return {
     file,
     replay,
     duration: kifuDuration(rec),
+    cost: kifuCost(meta),
+    think: isPvpRule(meta.rule)
+      ? {
+          list: think,
+          me: summarizeThink(think, "me"),
+          opponent: summarizeThink(think, "opponent"),
+        }
+      : null,
+    charas: {
+      own: charaLabels(
+        (meta.ownDeck as { chara_card_id?: unknown } | null)?.chara_card_id,
+        tables,
+        meta.lang,
+      ),
+      opponent: charaLabels(meta.opponentCharaIds, tables, meta.lang),
+    },
     textures,
     tables,
     fonts,

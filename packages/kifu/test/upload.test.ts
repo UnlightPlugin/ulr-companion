@@ -94,10 +94,6 @@ describe("哪些場能傳", () => {
     expect(issue(...good)).toBeNull();
   });
 
-  it("第 1 回合就結束的也送（收不收由 UL.GG 決定）", () => {
-    expect(issue(start(), ev0, { ...ev1, ev: [[2, "in", "turn_end", [1]]] }, ev2, end)).toBeNull();
-  });
-
   it.each([
     ["迪城", "rule", [start({ rule: "duel" }), ev0, ev1, ev2, end]],
     ["中途才接上", "partial", [start({ partial: true }), ev0, ev1, ev2, end]],
@@ -107,6 +103,11 @@ describe("哪些場能傳", () => {
     ["尾巴缺一批", "gap", [start(), ev0, ev1, end]],
     ["還沒收尾", "gap", [start(), ev0, ev1, ev2]],
     ["沒打完", "no_result", [start(), ev0, ev1, { ...end, lastSeq: 1 }]],
+    [
+      "第 1 回合就結束",
+      "one_turn",
+      [start(), ev0, { ...ev1, ev: [[2, "in", "turn_end", [1]]] }, ev2, end],
+    ],
     ["開場那行沒收到", "no_start", [{ t: "orphan", key: "k", at: 1 }, ev0, ev1, ev2, end]],
   ])("%s不行", (_name, why, lines) => {
     expect(issue(...lines)).toBe(why);

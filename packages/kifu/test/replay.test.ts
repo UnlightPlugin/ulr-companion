@@ -13,6 +13,7 @@
 import { describe, expect, it } from "vitest";
 import type { KifuEvent, KifuMeta } from "@ulr/cdp-adapter";
 import {
+  applyHindsight,
   buildReplay,
   cardLabel,
   countDeck,
@@ -374,5 +375,102 @@ describe("雙視角合併", () => {
       mergePerspectives(buildReplay(metaA, evA), buildReplay({ ...metaB, roomHash: "x" }, evB)).ok,
     ).toBe(false);
     expect(mergePerspectives(buildReplay(metaA, evA), buildReplay(metaA, evA)).ok).toBe(false);
+  });
+});
+
+describe("事後看得到的牌", () => {
+  // 對手（坐 A）抽 4、5、6 號：4 翻開、5 被我搶走、6 到最後都沒亮
+  const events = () => [
+    e("add_actioncards", 53),
+    e("drawPhase", [ac(0), ac(1)], 3),
+    e("card_submit_opponent", 0, true, false),
+    e("cardOpen_A", [{ cardindex: 0, card: ac(4, true) }]),
+    e("goToBochi", [], [0]),
+    e("card_rotate_opponent", 1, true),
+    e("cardRob_B", [{ cardindex: 1, card: ac(5, true) }]),
+    e("drawPhase", [ac(7)], 0),
+  ];
+  const run = () => {
+    const r = buildReplay(META, events());
+    applyHindsight(r);
+    return r;
+  };
+  const oppAt = (r: ReturnType<typeof run>, text: string) =>
+    r.steps.find((s) => s.text.startsWith(text))!.state.sides.A.cards as (PeekSlot | null)[];
+
+  it("後來亮過的從抽到就看得到，沒亮過的維持蓋著", () => {
+    const r = run();
+    const drawn = oppAt(r, "抽牌");
+    expect(drawn.map((c) => c?.card?.index ?? null)).toEqual([4, 5, null]);
+    expect(drawn.map((c) => c?.peek)).toEqual([true, true, undefined]);
+    expect(oppAt(r, "對手翻開")[0]!.peek).toBeUndefined(); // 這時真的翻開了
+    expect(r.steps.map((s) => s.text)).toContain(`對手出牌 ${cardLabel(ac(4))}`);
+  });
+
+  it("方向：抽到時就是轉過的看牌自己帶的；轉過的由第一次轉牌反推", () => {
+    const r = run();
+    const drawn = oppAt(r, "抽牌");
+    expect(drawn[0]!.rotated).toBe(true); // 沒轉過、翻開時是倒的
+    expect(drawn[1]!.rotated).toBe(false); // 後來才轉成倒的
+    expect(oppAt(r, "對手轉牌")[1]!.rotated).toBe(true);
+    // 翻開那一步本身也要是倒的
+    expect(oppAt(r, "對手翻開")[0]!.rotated).toBe(true);
+  });
+
+  it("牌堆剩牌：扣掉雙方知道的；之後才抽到的一定還在牌堆，其餘分不出來", () => {
+    const r = run();
+    const at = (text: string) => r.steps.find((s) => s.text.startsWith(text))!.state;
+    const rest = at("抽牌").deckRest!;
+    expect(rest.sure).toEqual([7]); // 後來被我抽走
+    expect(rest.elsewhere).toBe(1); // 6 號在他手上，看不出是哪張
+    expect(rest.maybe).toHaveLength(53 - 2 - 2 - 1);
+    expect(rest.sure.length + rest.maybe.length - rest.elsewhere).toBe(at("抽牌").deckLeft);
+    expect(r.deck).toHaveLength(53);
+    expect(at("公牌 53 張").deckRest).toMatchObject({ elsewhere: 0, maybe: [] });
+  });
+
+  it("牌跟公牌表對不上、中途才錄：不給牌堆", () => {
+    const wrong = buildReplay(META, [
+      e("add_actioncards", 53),
+      e("drawPhase", [{ ...ac(0), swd1: 9, gun1: 0 }], 0),
+    ]);
+    applyHindsight(wrong);
+    expect(wrong.deck).toBeUndefined();
+    const late = buildReplay({ ...META, partial: true }, events());
+    applyHindsight(late);
+    expect(late.steps.every((s) => s.state.deckRest === null)).toBe(true);
+  });
+});
+
+describe("這回合的思考時間", () => {
+  const events: KifuEvent[] = [
+    [0, "in", "game_start", []],
+    [1000, "in", "endDrawPhase", []],
+    [3200, "out", "player_ready", ["~id"]],
+    [5200, "in", "timer_stop", []],
+    [5300, "in", "distance", [1, false]],
+    [6000, "in", "phase_start", ["AttackPhaseA", null]],
+    [8000, "out", "player_ready", ["~id"]],
+    [8010, "in", "timer_stop", []],
+    [8100, "in", "distance", [2, false]],
+    [9000, "in", "turn_end", [2]],
+    [9500, "in", "distance", [3, false]],
+  ];
+
+  it("按了才出現，換回合清空", () => {
+    const { steps } = buildReplay(META, events);
+    const at = (ms: number) => steps.filter((s) => s.ms <= ms).at(-1)!.state.think;
+    expect(at(1000)).toEqual({ me: {}, opponent: {} });
+    expect(at(5300)).toMatchObject({
+      me: { move: { ms: 2200, first: true } },
+      opponent: { move: { ms: 4200, first: false } },
+    });
+    expect(at(8100)).toMatchObject({ me: { move: { ms: 2200 }, attack: { ms: 2000 } } });
+    expect(at(9500)).toEqual({ me: {}, opponent: {} });
+  });
+
+  it("任務、渦的對手不是真人，不給", () => {
+    const { steps } = buildReplay({ ...META, rule: "raid" }, events);
+    expect(steps.every((s) => s.state.think === null)).toBe(true);
   });
 });

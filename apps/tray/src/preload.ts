@@ -299,5 +299,13 @@ contextBridge.exposeInMainWorld("ulr", {
       /** 停住之後再試 */
       resume: () => ipcRenderer.invoke("ulr:kifu-upload-resume"),
     },
+    /** 遊戲素材送 UL.GG 審查（站方授權的貢獻者）。每支都回新的狀態；素材碼一樣只進不出。 */
+    art: {
+      state: () => ipcRenderer.invoke("ulr:kifu-art-state"),
+      enable: (on: boolean) => ipcRenderer.invoke("ulr:kifu-art-enable", on),
+      token: (token: string | null) => ipcRenderer.invoke("ulr:kifu-art-token", token),
+      run: () => ipcRenderer.invoke("ulr:kifu-art-run"),
+      cancel: () => ipcRenderer.invoke("ulr:kifu-art-cancel"),
+    },
   },
 });

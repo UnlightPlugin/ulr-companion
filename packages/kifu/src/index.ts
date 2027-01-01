@@ -2,8 +2,10 @@ export {
   canonicalJson,
   isGeneratedTextureKey,
   isKifuRoomKind,
+  isPvpRule,
   KIFU_FILE_FORMAT,
   KIFU_ROOM_RULES,
+  kifuCost,
   kifuDuration,
   kifuFileName,
   kifuFileRule,
@@ -43,8 +45,10 @@ export type {
 } from "./record-filter.js";
 export type { KifuPage, SnapshotResult } from "./snapshot.js";
 export { activeHalf, buildReplay, cardHalf, cardLabel } from "./replay.js";
+export { applyHindsight } from "./hindsight.js";
 export type {
   CharaState,
+  DeckRest,
   DiceRoll,
   HandSlot,
   KifuCard,
@@ -55,14 +59,17 @@ export type {
   SideState,
   StepKind,
   Suit,
+  TurnThink,
 } from "./replay.js";
 export { countDeck, hasPublicDeck, hiddenDeckCards, SUIT_ORDER } from "./counter.js";
 export type { DeckCount, SuitCount } from "./counter.js";
 export { PUBLIC_DECKS } from "./public-decks.js";
 export type { PublicCard, PublicDeck } from "./public-decks.js";
 export { buildViewerData } from "./viewer-data.js";
-export { localizeSteps, VIEWER_TABLES } from "./viewer-tables.js";
+export { charaLabels, localizeSteps, VIEWER_TABLES } from "./viewer-tables.js";
 export type { KifuViewerData, KifuViewerTexture } from "./viewer-data.js";
+export { kifuThinkTimes, summarizeThink } from "./think-time.js";
+export type { KifuThink, KifuThinkAverage, KifuThinkSummary } from "./think-time.js";
 export { mergePerspectives } from "./merge.js";
 export type { MergeResult, PeekSlot } from "./merge.js";
 export {

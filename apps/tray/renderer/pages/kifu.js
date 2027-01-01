@@ -28,11 +28,13 @@ function startKifuPolling() {
   if (kifuTimer !== null) return;
   const tick = async () => {
     const kind = kifuWantKind();
-    const [items, up] = await Promise.all([
+    const [items, up, art] = await Promise.all([
       window.ulr.kifu.list(kind),
       window.ulr.kifu.upload.state(),
+      window.ulr.kifu.art.state(),
     ]);
     kifuUp = up;
+    kifuArt = art;
     if (kind !== kifuWantKind()) return; // 讀的時候換了分類，下一輪再說
     kifuItems = items;
     kifuItemsKind = kind;
@@ -229,6 +231,44 @@ function kifuUploadCard() {
     </div>`;
 }
 
+// --- 戰鬥 › 牌譜 › 素材貢獻 ---
+// 只有站方授權的人有素材碼（ula_），所以存好碼才出現；碼貼在上面的上傳碼那一格。
+
+let kifuArt = null;
+let kifuArtError = null;
+function kifuArtDone(state) {
+  kifuArt = state;
+  kifuArtError = state.error ?? null;
+  renderBody();
+}
+
+function kifuArtCard() {
+  const a = kifuArt;
+  if (a === null || !a.available || !a.hasToken) return "";
+  const status = kifuArtError
+    ? `<span class="bad">${esc(kifuArtError)}</span>`
+    : esc(a.busy ?? a.last ?? "");
+  return `<div class="card"><b>素材貢獻</b>
+      <div class="hint">UL.GG 播放牌譜要用的遊戲圖。素材碼已存好，要換就在上面那一格貼新的。</div>
+      <label class="toggle">
+        <input type="checkbox" id="kifuArtOn" ${a.enabled ? "checked" : ""} />
+        <span>我確認有權提供這些素材，有新的就送 UL.GG 審查
+          <div class="hint">自動送一天最多一次。目前裝著的自訂卡面、同一張卡存到兩種圖的都不送；
+            以前裝過、已經拿掉的自訂卡面認不出來。</div>
+        </span>
+      </label>
+      <div class="presets">
+        ${
+          a.busy === null
+            ? `<button id="kifuArtRun" ${a.enabled ? "" : "disabled"}>現在送</button>
+               <button id="kifuArtTokenClear">清除素材碼</button>`
+            : `<button id="kifuArtCancel">取消</button>`
+        }
+        <span class="hint">${status}</span>
+      </div>
+    </div>`;
+}
+
 /** 清單上方的補傳按鈕 */
 function kifuPickBar(items) {
   if (kifuUp === null || !kifuUp.available) return "";
@@ -257,7 +297,23 @@ function kifuUploadCell(k) {
     u?.state === "stopped" ? ` <span class="warn" title="${esc(u.why ?? "")}">沒傳成</span>` : "";
   return `<label><input type="checkbox" data-kifupick="${esc(k.file)}" ${
     kifuPicked.has(k.file) ? "checked" : ""
-  } />${failed}</label>`;
+  } /> 補傳${failed}</label>`;
+}
+
+/** 雙方出戰的角色：上面我方、下面對手（渦、任務的對手沒有名字）。窄的時候在角色之間換行 */
+function kifuTeams(k) {
+  const names = (team) =>
+    team
+      .map((c, i) => `<span class="keep">${esc(c)}${i < team.length - 1 ? "、" : ""}</span>`)
+      .join("<wbr>") || "—";
+  const row = (who, team, burns) =>
+    `<div><span class="dim">${esc(who)}</span> ${names(team)}${
+      burns ? ` <span class="warn" title="時間到都沒按 OK 的次數">燒線 ${burns} 次</span>` : ""
+    }</div>`;
+  return (
+    row("我方", k.myTeam, k.burns?.me) +
+    row(k.opponent ?? "對手", k.opponentTeam, k.burns?.opponent)
+  );
 }
 
 PAGES["battle/replay"] = () => {
@@ -291,22 +347,20 @@ PAGES["battle/replay"] = () => {
   else
     list =
       kifuDiceCard(`骰子（${kindLabel}，這 ${items.length} 場）`, items) +
-      `<div class="card">${kifuPickBar(items)}<table class="kifu-list">
-      <thead><tr><th>時間</th><th>模式</th><th>地點</th><th>對手</th><th>回合</th><th>用時</th><th>結果</th><th>UL.GG</th><th></th></tr></thead>
-      <tbody>${items
+      `<div class="card">${kifuPickBar(items)}<table class="kifu-list kifu-games"><tbody>${items
         .map(
           (k) => `<tr>
-            <td>${esc(kifuWhen(k.startedAt))}</td>
-            <td>${esc(KIFU_RULES[k.rule] ?? k.rule ?? "?")}</td>
-            <td>${esc(k.stageName ?? k.stage ?? "?")}</td>
-            <td>${esc(k.opponent ?? "—")}</td>
-            <td>${k.turns ?? "—"}${k.partial ? `<span class="dim" title="中途才開始錄">＊</span>` : ""}</td>
-            <td>${kifuTook(k.duration)}</td>
-            <td>${esc(KIFU_RESULTS[k.result] ?? (k.result ? k.result : "—"))}</td>
-            <td>${kifuUploadCell(k)}</td>
-            <td><button data-kifuplay="${esc(k.file)}" ${k.snapshot ? "" : 'title="這場沒有版本快照，只能看文字"'}>播放</button>
+            <td>${esc(KIFU_RULES[k.rule] ?? k.rule ?? "?")}${k.cost === null ? "" : ` <b>${k.cost}C</b>`}
+              <div class="dim">${esc(kifuWhen(k.startedAt))}</div>
+              <div class="dim">${esc(k.stageName ?? k.stage ?? "?")}</div></td>
+            <td class="kifu-teams">${kifuTeams(k)}
+              <div class="dim"><b class="${{ win: "good", lose: "bad" }[k.result] ?? ""}">${esc(KIFU_RESULTS[k.result] ?? k.result ?? "沒打完")}</b>
+                ${k.turns === null ? "" : `<span class="keep">${k.turns} 回合${k.partial ? `<span title="中途才開始錄">＊</span>` : ""}</span>`}
+                <span class="keep">用時 ${kifuTook(k.duration)}</span></div></td>
+            <td><div class="kifu-acts">${kifuUploadCell(k)}
+              <button data-kifuplay="${esc(k.file)}" ${k.snapshot ? "" : 'title="這場沒有版本快照，只能看文字"'}>播放</button>
               <button data-kifuingame="${esc(k.file)}" ${snap?.status?.connected ? "" : "disabled"}
-                title="蓋在遊戲畫面上播（戰鬥中不開）">遊戲裡</button></td>
+                title="蓋在遊戲畫面上播（戰鬥中不開）">遊戲裡</button></div></td>
           </tr>`,
         )
         .join("")}</tbody></table></div>`;
@@ -318,6 +372,7 @@ PAGES["battle/replay"] = () => {
     toggle +
     (on ? kifuModesCard() : "") +
     kifuUploadCard() +
+    kifuArtCard() +
     kinds +
     list +
     where
@@ -428,7 +483,8 @@ PAGES["battle/count"] = () => {
              對手手上<b>你看過牌面的牌</b>（被他搶走的你的牌、沃蘭德「收掠者」收回去的牌），右上角那張牌背上會標兩半的數字，
              滑鼠移上去顯示整張。<br />
              攻防階段雙方數值出來後，下面多三行骰率：平均傷害、至少 1 點的機率、打得死的機率
-             （每顆骰 1/3 成功；實測在「戰績」頁）。對戰時再多兩行：跟這個對手的戰績、他上次用的角色。<br />
+             （每顆骰 1/3 成功；實測在「戰績」頁）。對戰時再多兩行：跟這個對手的戰績、他上次用的角色。
+             亞城遇過的對手再多一行：他以前移動、攻擊、防禦平均幾秒按 OK，還有燒線（Timeout）幾次。<br />
              只用畫面上看得到的東西 —— 對手蓋著的牌插件也不知道是什麼。
              對戰、任務、渦都會顯示。
            </div>

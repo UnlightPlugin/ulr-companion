@@ -425,11 +425,11 @@ const REASONS: Record<string, string> = {
   players: "少了雙方的名字或戰績",
   gap: "錄到的內容有缺，或還沒收尾",
   no_result: "沒打完",
+  one_turn: "第 1 回合就結束，UL.GG 不收",
   broken_line: "檔案有壞掉的行",
   too_large: "檔案太大",
   missing: "牌譜檔不見了",
-  not_accepted:
-    "UL.GG 不收：角色名稱要跟 UL.GG 綁定的完全一樣、同一場不能有不同內容；第 1 回合就結束的要等 UL.GG 開放",
+  not_accepted: "UL.GG 不收：角色名稱要跟 UL.GG 綁定的完全一樣，而且同一場不能有不同內容",
   bad_format: "UL.GG 說格式不對",
   unsupported_format: "UL.GG 不認得這個格式版本",
   network: "連不上 UL.GG",

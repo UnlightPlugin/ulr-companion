@@ -16,10 +16,12 @@ import { describe, expect, it } from "vitest";
 import type { KifuMeta, KifuTextureInfo } from "@ulr/cdp-adapter";
 import {
   canonicalJson,
+  charaLabels,
   extOf,
   isGeneratedTextureKey,
   isKifuRoomKind,
   KIFU_ROOM_RULES,
+  kifuCost,
   kifuDuration,
   KifuFileStore,
   KifuSnapshotCache,
@@ -396,5 +398,36 @@ describe("版本快照", () => {
     expect(JSON.parse(store.readTexture(r.snap.textures.gone!)!)).toMatchObject({
       sources: [null],
     });
+  });
+});
+
+describe("COST 與出戰角色", () => {
+  it("只有亞城給 COST；沒有數字的回 null", () => {
+    expect(kifuCost(meta({ rule: "ranked", ownDeck: { cost: 67 } }))).toBe(67);
+    expect(kifuCost(meta({ rule: "duel", ownDeck: { cost: 67 } }))).toBeNull();
+    expect(kifuCost(meta({ rule: "ranked", ownDeck: null }))).toBeNull();
+  });
+
+  it("角色卡 id → 名字加 L／R 等級；怪物只有名字、空格跳過、查不到寫 #id", () => {
+    const tables = {
+      CharaCards: [
+        { id: 250, chara: "cc025", filename: "cc025_r05" },
+        { id: 155, chara: "cc016", filename: "cc016_05" },
+        { id: 30108, chara: "mc1003", filename: "mc1003_02" },
+      ],
+      Characters: {
+        cc025: { name_tcn: "米利安" },
+        cc016: { name_tcn: "多妮妲" },
+        mc1003: { name_tcn: "黑死獸" },
+      },
+    };
+    expect(charaLabels([250, 155, null, 30108, 9], tables, "tcn")).toEqual([
+      "米利安 R5",
+      "多妮妲 L5",
+      "黑死獸",
+      "#9",
+    ]);
+    expect(charaLabels([250], {}, null)).toEqual(["#250"]);
+    expect(charaLabels(undefined, tables, "tcn")).toEqual([]);
   });
 });

@@ -258,6 +258,20 @@ describe("記牌面板", () => {
     expect(m.texts[9]!.text).toBe("vs 阿明  3W 1L 1D");
   });
 
+  it("亞城多一行對手以前按 OK 平均幾秒；其他模式、沒有亞城紀錄的不寫", () => {
+    const think = { move: 11_400, attack: 6_540, defense: null, timeouts: 2 };
+    const base = { win: 1, lose: 0, draw: 0, lastCharas: [] };
+    const line = (rule: string, name: string) => {
+      const { m, start } = setup(true, { 阿明: { ...base, think }, 小華: base });
+      start("003", { rule, playerB_info: { player_name: name } });
+      m.socket!.push("add_actioncards", 4);
+      return m.texts[11]!.text;
+    };
+    expect(line("ranked", "阿明")).toBe("Avg Move 11.4s  ATK 6.5s  Timeout 2");
+    expect(line("ranked", "小華")).toBe("");
+    expect(line("duel", "阿明")).toBe("");
+  });
+
   it("沒看過的＝整疊扣掉看過的；對手蓋牌只算公牌", () => {
     const { m, run, start } = setup();
     start();

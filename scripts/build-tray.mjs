@@ -40,6 +40,8 @@ await build({
   entryPoints: {
     main: join(app, "src", "main.ts"),
     preload: join(app, "src", "preload.ts"),
+    // 另一個行程跑的（main.ts 用 utilityProcess 開）
+    "kifu-art-child": join(app, "src", "kifu-art-child.ts"),
   },
   outdir: out,
   outExtension: { ".js": ".cjs" },

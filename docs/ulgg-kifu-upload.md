@@ -116,8 +116,8 @@ X-ULGG-Token: <玩家的上傳碼>
 其他事件不用處理。遊戲改版時事件會改名或增加，**請原樣存、不要拆進資料表**，之後只要換新的
 `ulr-kifu.js`，舊牌譜就能一起修好。
 
-插件送之前就會擋：不是亞城的、中途才開始錄的、缺段的、沒打完的、少了雙方名字或戰績的。
-**第 1 回合就結束的也會送**（對手開場投降也是一場真的對戰），請 UL.GG 收下。
+插件送之前就會擋：不是亞城的、中途才開始錄的、缺段的、沒打完的、第 1 回合就結束的（UL.GG 不收）、
+少了雙方名字或戰績的。
 
 ### 對到 UL.GG 的對戰
 
@@ -143,7 +143,7 @@ const data = await UlrKifu.open(text, "/kifu-pack", otherText);
 const textures = await KifuViewer.loadTextures(data.textures, (url) => url);
 const viewer = KifuViewer.create(canvas, { replay: data.replay, textures, tables: data.tables });
 viewer.show(0); // 第幾步；全部步驟在 data.replay.steps，每步有 text 可以列成清單
-KifuViewer.bindHover(canvas, () => viewer); // 滑鼠移到角色、技能、狀態上顯示卡面與說明（可不接）
+KifuViewer.bindHover(canvas, () => viewer); // 滑鼠移上去顯示卡面與說明、點牌堆看剩牌（可不接）
 ```
 
 - `text`：解開後的 JSONL。
@@ -182,6 +182,24 @@ npm run ulgg:art-pack
 - 缺圖不會壞：先用其他版本的同一張，再沒有就用文字與色塊代替。
 
 播放器與解析器改過時，交接包用 `npx tsx tools/ulgg/build-kifu-kit.mjs <牌譜檔名>` 重出。
+
+## 素材上傳
+
+規格以 <https://ulgg.online/pages/kifu_art_api.php> 為準。只有站方授權的貢獻者能用，素材碼（`ula_`）
+跟玩家的上傳碼（`ulk_`）分開。素材碼貼在托盤「戰鬥 › 牌譜」的上傳碼那一格，存好才會出現「素材貢獻」，
+確認授權後使用；沒有素材碼的人看不到這一塊。
+
+1. `kifu-art-child.ts`：另一個行程整理素材包（同上面的美術包）。同一張卡面存到兩種圖的整張不收。
+2. `kifu-art-upload.ts`：`missing` 問缺哪些 → `put` 逐檔補 → `submit` 送審。每次請求隔 0.6 秒。
+   中途停掉沒關係，下次重問就接得上。
+3. `kifu-art-page.ts`：自動送一天最多一次，而且 UL.GG 真的缺檔才送（待審件上限 32）。
+
+- v1 不收新字型：UL.GG 沒有的字型從索引拿掉再送。
+- 規格寫圖片 8 MiB，但網站入口（nginx）2026-12-31 只收 1 MB。`kifu-art-shrink.ts` 把超過的（角色 cc012 第 3 招的
+  8 張特效圖）換成品質 0.95 的 WebP，尺寸不變、約剩三成；其他的不動，重壓會讓 UL.GG 已經有的變成新圖。壓過的留在
+  `~/.ulr-companion/battle/ulgg-art-small/`，下次用同一份。
+- 還是 413 的：跳過那張與用到它的貼圖，其他照送。
+- 429、5xx、連不上會等一下重送同一個；507（待審區滿）與其他 4xx 直接停。401／403 連自動送一起關。
 
 ## 隱私
 

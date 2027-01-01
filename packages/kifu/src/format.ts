@@ -168,6 +168,24 @@ export function kifuDuration(rec: KifuRecord): KifuDuration | null {
   };
 }
 
+/** 對手是真人（亞城、迪城） */
+export function isPvpRule(rule: string | null): boolean {
+  return rule === KIFU_ROOM_RULES.alexandria || rule === KIFU_ROOM_RULES.dietherm;
+}
+
+/**
+ * 這場打幾 C（只有亞城，其他回 null）。
+ *
+ * 亞城一檔只有 1C 寬、官方 COST 是整數，所以自己牌組的 COST 就是那一檔（90C 以上是開放檔，
+ * 對手可能不同）。開場的牌組本來就有這個數字，舊牌譜也看得到。迪城不給：那裡常用自訂 COST，
+ * 顯示官方價會跟牌盒對不上。
+ */
+export function kifuCost(meta: Pick<KifuMeta, "rule" | "ownDeck">): number | null {
+  if (meta.rule !== KIFU_ROOM_RULES.alexandria) return null;
+  const cost = (meta.ownDeck as { cost?: unknown } | null | undefined)?.cost;
+  return typeof cost === "number" && cost > 0 ? cost : null;
+}
+
 /** 牌譜檔名：`<開始時間>_<模式>_<座位>_<key>.jsonl`，照時間排就是照檔名排。 */
 export function kifuFileName(
   key: string,

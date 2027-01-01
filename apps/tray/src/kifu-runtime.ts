@@ -30,12 +30,13 @@ import {
   KifuFileStore,
   normalizeKifuRecordModes,
   kifuFileRule,
+  type KifuRecord,
   type KifuRoomKind,
   type KifuViewerData,
 } from "@ulr/kifu";
 import type { CardCountOpponent } from "@ulr/cdp-adapter";
 import { gameFontFiles } from "./game-fonts.js";
-import { summarize, type KifuListItem } from "./kifu-summary.js";
+import { opponentHistory, summarize, type KifuListItem } from "./kifu-summary.js";
 import { uploadReasonText } from "./kifu-upload.js";
 import { uploadRow, type KifuUpload, type UploadRowState } from "./kifu-upload-page.js";
 import type { TrayContext } from "./tray-context.js";
@@ -56,25 +57,6 @@ export type { KifuDice, KifuListItem } from "./kifu-summary.js";
 /** 檔名 → （大小＋修改時間, 摘要）。整理一份要讀整個檔，清單常常重開，記起來。 */
 const summaries = new Map<string, { stamp: string; item: KifuListItem }>();
 
-/**
- * 對手紀錄：名字 → 幾勝幾敗、上一場用的角色卡（記牌面板開場時顯示，玩家 2026-11-08）。
- * 只算打完的對戰（有結果的）；任務、渦的對手是 NPC，不算。
- */
-export function opponentHistory(items: readonly KifuListItem[]): Record<string, CardCountOpponent> {
-  const out: Record<string, CardCountOpponent> = {};
-  const sorted = [...items].sort((a, b) => a.startedAt - b.startedAt);
-  for (const k of sorted) {
-    if (k.opponent === null || k.result === null) continue;
-    if (k.rule !== null && k.rule !== "duel" && k.rule !== "ranked") continue;
-    const o = (out[k.opponent] ??= { win: 0, lose: 0, draw: 0, lastCharas: [] });
-    if (k.result === "win") o.win++;
-    else if (k.result === "lose") o.lose++;
-    else o.draw++;
-    if (k.opponentCharas.length > 0) o.lastCharas = k.opponentCharas;
-  }
-  return out;
-}
-
 let historyTimer: ReturnType<typeof setInterval> | null = null;
 let historyPushed = "";
 
@@ -84,7 +66,11 @@ export function startOpponentHistory(engine: {
 }): void {
   const tick = (): void => {
     try {
-      const h = opponentHistory(listKifu(1000));
+      // 亞城另外整批拿：迪城掛機一天幾百場，只看最近 1000 場的話亞城的對手全被擠掉
+      const h = opponentHistory([
+        ...listKifu(1000, "alexandria"),
+        ...listKifu(1000).filter((k) => k.rule !== "ranked"),
+      ]);
       const key = JSON.stringify(h);
       if (key === historyPushed) return;
       historyPushed = key;
@@ -126,6 +112,25 @@ export function listKifu(
 
 const EMPTY_SCAN = 3000;
 
+/** 雜湊 → 資料表。幾千場共用同幾份，一份幾 MB，只解析一次。 */
+const tableCache = new Map<string, unknown>();
+
+/** 這一場當時的角色表（清單寫角色名用） */
+function charaTables(s: KifuFileStore, rec: KifuRecord): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const name of ["CharaCards", "Characters"]) {
+    const sha = rec.snap?.tables[name] ?? rec.start?.meta.tables[name] ?? null;
+    if (sha === null) continue;
+    if (!tableCache.has(sha)) {
+      const text = s.readTable(sha);
+      if (text === null) continue; // 還沒存好，下次再讀
+      tableCache.set(sha, JSON.parse(text));
+    }
+    out[name] = tableCache.get(sha);
+  }
+  return out;
+}
+
 function summaryOf(s: KifuFileStore, file: string): KifuListItem | null {
   const hit = summaries.get(file);
   // 開場超過 2 小時的不會再寫，連 stat 都不用 —— 翻幾千份時這個差很多。
@@ -135,7 +140,8 @@ function summaryOf(s: KifuFileStore, file: string): KifuListItem | null {
     const st = statSync(join(s.kifuDir, file));
     const stamp = `${st.size}:${st.mtimeMs}`;
     if (hit !== undefined && hit.stamp === stamp) return hit.item;
-    const item = summarize(file, s.readKifu(file), st.size);
+    const rec = s.readKifu(file);
+    const item = summarize(file, rec, st.size, charaTables(s, rec));
     summaries.set(file, { stamp, item });
     return item;
   } catch {

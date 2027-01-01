@@ -67,22 +67,92 @@
     const opp = data.replay.opp;
     const name = (s) => (m.players && m.players[s] && m.players[s].name) || s;
     $("kTitle").textContent =
-      `${RULES[m.rule] || m.rule || "戰鬥"}　${name(pov)} vs ${name(opp)}　地點 ${data.deck ? data.deck.name : m.stage}` +
+      `${RULES[m.rule] || m.rule || "戰鬥"}${data.cost ? ` ${data.cost}C` : ""}　${name(pov)} vs ${name(opp)}　地點 ${data.deck ? data.deck.name : m.stage}` +
       (data.duration ? `　用時 ${took(data.duration)}` : "");
+    $("kTeams").textContent = [
+      [pov, data.charas.own],
+      [opp, data.charas.opponent],
+    ]
+      .filter(([, team]) => team.length > 0)
+      .map(([side, team]) => `${name(side)}：${team.join("、")}`)
+      .join("\n");
     $("kWarn").textContent = (data.warnings || []).join("；");
     $("kSeek").max = String(steps().length - 1);
+    renderThink(name(pov), name(opp));
     renderLog();
     buildDiceCum();
     go(0);
   }
 
+  const secs = (ms) => (ms / 1000).toFixed(1);
+
+  /** 一手花了幾秒；燒線、20 秒以上標顏色，不確定的寫「約」 */
+  function thinkText(x) {
+    if (x.timeout) return `<b class="k-burn" title="時間到都沒按 OK">燒線</b>`;
+    if (!x.exact)
+      return `<span title="他比你早按，確切時刻不知道，用估計的">約 ${secs(x.ms)}</span>`;
+    return x.ms >= 20000 ? `<b class="k-burn">${secs(x.ms)}</b>` : secs(x.ms);
+  }
+
+  /** 整場平均。這回合的畫在戰鬥畫面上（viewer.js 的 drawThink）。任務、渦的對手不是真人，不列。 */
+  function renderThink(me, opp) {
+    const t = data.think;
+    if (t === null || t.list.length === 0) {
+      $("kThink").innerHTML = "";
+      return;
+    }
+    const avg = (x) =>
+      x.ms === null
+        ? "—"
+        : x.guessed === 0
+          ? secs(x.ms)
+          : `<span title="${x.n} 次裡有 ${x.guessed} 次他比你早按，確切時刻不知道，用估計的">約 ${secs(x.ms)}</span>`;
+    const row = (label, s) =>
+      `<tr><td>${esc(label)}</td><td>${avg(s.move)}</td><td>${avg(s.attack)}</td><td>${avg(s.defense)}</td><td>${s.first} 次</td><td>${s.maxMs === null ? "—" : secs(s.maxMs)}</td><td>${s.timeouts > 0 ? `<b class="k-burn">${s.timeouts} 次</b>` : "0"}</td></tr>`;
+    $("kThink").innerHTML =
+      `<table><tr><th title="從輪到他，到按下 OK">平均思考（秒）</th><th>移動</th><th>攻擊</th><th>防禦</th><th title="移動階段比對方先按 OK 的回合數">先按</th><th>最久</th><th title="時間到都沒按 OK">燒線</th></tr>` +
+      row(me, t.me) +
+      row(opp, t.opponent) +
+      "</table>";
+  }
+
+  /** 步驟清單裡單獨一行：這個階段按 OK 花幾秒。移動階段雙方寫在同一行，攻防一次一邊。 */
+  function thinkRows() {
+    const rows = new Map();
+    const list = steps();
+    const thinks = data.think ? data.think.list : [];
+    /** 接在這個時刻之後的第一步前面 */
+    const add = (at, text) => {
+      const step = list.findIndex((s) => s.ms >= at);
+      rows.set(
+        step,
+        (rows.get(step) || "") + `<li class="k-think"><span class="t"></span>${text}</li>`,
+      );
+    };
+    const PHASE = { attack: "攻擊", defense: "防禦" };
+    const one = (x) =>
+      `${x.who === "me" ? "我方" : "對手"} ${thinkText(x)}${x.timeout ? "" : " 秒"}${x.first === true ? "（先按）" : ""}`;
+    for (let i = 0; i < thinks.length; i++) {
+      const x = thinks[i];
+      if (x.phase !== "move") {
+        add(x.at, `${PHASE[x.phase]} OK：${one(x)}`);
+        continue;
+      }
+      // 移動一定是一對：我方、對手（think-time.ts 同時放進去）；接在比較晚的那一手
+      const y = thinks[++i];
+      add(Math.max(x.at, y.at), `移動 OK：${one(x)}、${one(y)}`);
+    }
+    return rows;
+  }
+
   function renderLog() {
+    const rows = thinkRows();
     $("kLog").innerHTML = steps()
       .map((s, i) => {
         const t = s.ms / 1000;
         const mm = Math.floor(t / 60);
         const ss = Math.floor(t % 60);
-        return `<li data-i="${i}" class="k-${s.kind}"><span class="t">${mm}:${String(ss).padStart(2, "0")}</span>${esc(s.text)}</li>`;
+        return `${rows.get(i) || ""}<li data-i="${i}" class="k-${s.kind}"><span class="t">${mm}:${String(ss).padStart(2, "0")}</span>${esc(s.text)}</li>`;
       })
       .join("");
   }
@@ -94,6 +164,9 @@
     $("kSeek").value = String(cur);
     const st = steps()[cur].state;
     $("kPos").textContent = `${cur + 1}/${steps().length}　T${st.turn}`;
+    // 先畫上面的表：它們會長高，捲完才長的話目前那一步又被擠出去
+    renderCount(st);
+    renderDice();
     const log = $("kLog");
     const prev = log.querySelector("li.cur");
     if (prev) prev.classList.remove("cur");
@@ -102,8 +175,6 @@
       li.classList.add("cur");
       li.scrollIntoView({ block: "nearest" });
     }
-    renderCount(st);
-    renderDice();
   }
 
   /**

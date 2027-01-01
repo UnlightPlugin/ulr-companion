@@ -31,6 +31,8 @@ export interface KifuArtPackOptions {
   files?: readonly string[];
   /** 不收的卡面（`cc034_r01`）：玩家用模組換掉的 */
   skipCards?: ReadonlySet<string>;
+  /** 同一張卡面存到不只一種圖就不收：沒有人先看過的（自動送審）分不出哪張是模組 */
+  dropVariants?: boolean;
 }
 
 export interface KifuArtPackReport {
@@ -40,6 +42,8 @@ export interface KifuArtPackReport {
   games: string[];
   textures: number;
   tables: number;
+  /** 收進去的資料表 */
+  tableShas: string[];
   blobs: number;
   bytes: number;
   stands: { have: string[]; missing: string[] };
@@ -186,6 +190,8 @@ export function writeKifuArtPack(
         times.set(source, (times.get(source) ?? 0) + n);
         if (!first.has(source)) first.set(source, { from: sha, e, frame, source });
       }
+      if (key === CARD_ATLAS && opts.dropVariants === true && times.size > 1 && name !== "__BASE")
+        continue;
       // 出現最多次的；一樣多取新的（Map 照加入順序，新的在前）
       const best = [...times].sort((a, b) => b[1] - a[1]).find(([s]) => putBlob(s, true));
       if (best === undefined) continue;
@@ -252,7 +258,7 @@ export function writeKifuArtPack(
   }
 
   // ── 4. 資料表與索引 ──
-  let tables = 0;
+  const tables: string[] = [];
   for (const sha of tableShas) {
     const text = store.readTable(sha);
     if (text === null || sha256Hex(text) !== sha) {
@@ -260,7 +266,7 @@ export function writeKifuArtPack(
       continue;
     }
     writeFileSync(join(outDir, "tables", `${sha}.json`), text);
-    tables++;
+    tables.push(sha);
     bytes += Buffer.byteLength(text);
   }
   writeFileSync(join(outDir, "index.json"), JSON.stringify(index));
@@ -278,7 +284,8 @@ export function writeKifuArtPack(
     matches,
     games: index.order,
     textures: written.size,
-    tables,
+    tables: tables.length,
+    tableShas: tables,
     blobs: [...blobs.values()].filter(Boolean).length,
     bytes,
     stands: split(

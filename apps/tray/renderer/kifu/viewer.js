@@ -31,6 +31,8 @@
     mov: { label: "移", color: "#b8901c" },
     spe: { label: "特", color: "#7d3fa3" },
   };
+  /** 左上角的牌堆與張數 */
+  const DECK = { x: 0, y: 50, w: 112, h: 52 };
   /** 距離 0 近、1 中、2 遠 → 官方 RangeLetters／range_* 的格名 */
   const RANGE = ["short", "middle", "long"];
   /**
@@ -100,6 +102,8 @@
     let pointer = null;
     let shown = 0;
     let open = null;
+    /** 牌堆剩牌的框開著沒（換步時跟著更新） */
+    let deckOpen = false;
     const zone = (x, y, w, h, popup) => zones.push({ x, y, w, h, popup });
 
     /** 畫一格。ox/oy 是原點（0～1），flip 水平翻轉，angle 角度（度），gray 灰階。回 false＝沒有這張圖。 */
@@ -327,8 +331,9 @@
       if (label) text(label, x, y, { family: "font_bold", size: 14 });
     }
 
-    /** 官方出牌列的 x（949 的 card_submit 動畫）：置中、奇數張再右移半格。 */
+    /** 官方出牌列的 x（949 的 card_submit 動畫）：置中、奇數張再右移半格。超過 8 張會蓋到兩側的字與手牌，疊起來。 */
     function playedX(n, i) {
+      if (n > 8) return 140 + (480 / (n - 1)) * i;
       let x = 380 - 60 * Math.ceil(n / 2) + 60 * i + 30;
       if (n % 2 === 1) x += 30;
       return x;
@@ -342,26 +347,121 @@
       const myPlayed = live(me).filter((x) => x.c.played);
       const opHand = live(them).filter((x) => !x.c.played);
       const opPlayed = live(them).filter((x) => x.c.played);
-      // 對手手牌：從右上往左疊，蓋著
-      opHand.forEach((x, k) => card(x.c, 730 - 15 * k, -10, false));
-      // 雙視角合併過的牌譜：對手手上當時蓋著的牌，事後補上牌面 —— 縮小、半透明畫在上方，
-      // 跟「當時就看得到的」分開（官方的對手手牌只露出底邊，畫在原位看不到）
-      const peeked = opHand.filter((x) => x.c.peek);
-      if (peeked.length > 0) {
-        peeked.forEach((x, k) => {
-          ctx.save();
-          ctx.globalAlpha = 0.85;
-          ctx.translate(738 - 30 * k, 120);
-          ctx.scale(0.5, 0.5);
-          card(x.c, 0, 0, true);
-          ctx.restore();
-        });
-      }
-      opPlayed.forEach((x, k) => card(x.c, playedX(opPlayed.length, k), 130, x.c.card !== null));
+      drawOpponentHand(
+        opHand.map((x) => x.c),
+        opPlayed.length > 0 ? playedX(opPlayed.length, opPlayed.length - 1) + 30 : 136,
+      );
+      opPlayed.forEach((x, k) => {
+        const px = playedX(opPlayed.length, k);
+        card(x.c, px, 130, x.c.card !== null);
+        // 當時還蓋著的：事後才知道是什麼
+        if (x.c.peek) text("蓋著", px, 176, { family: "font_bold", size: 11, stroke: 3 });
+      });
       myPlayed.forEach((x, k) => card(x.c, playedX(myPlayed.length, k), 380, true));
       // 我方手牌：一頁 9 張（官方翻頁，這裡縮排擠進同一排）
       const step = myHand.length > 9 ? Math.max(28, 540 / myHand.length) : 60;
       myHand.forEach((x, k) => card(x.c, 202 + step * k, 512, true));
+    }
+
+    /** 一張縮小的牌 */
+    function smallCard(slot, x, y, scale) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      card(slot, 0, 0, true);
+      ctx.restore();
+    }
+
+    /**
+     * 對手手牌：官方蓋在右上角、只露出底邊；重播知道是什麼（`peek`），所以縮小排在下面一點，
+     * 整張看得到。排不下就往右疊，每張露出左邊（朝上那一半的數字）。整場沒亮過的畫牌背。
+     * @param from 左邊到哪裡為止是空的（場上的牌排在中間）
+     */
+    function drawOpponentHand(hand, from) {
+      if (hand.length === 0) return;
+      const room = (W - 8 - from - 33) / Math.max(1, hand.length - 1);
+      const step = Math.max(14, Math.min(33, room));
+      const x0 = W - 8 - 16 - step * (hand.length - 1);
+      hand.forEach((c, k) => smallCard(c, x0 + step * k, 106, 0.6));
+      const w = step * (hand.length - 1) + 33;
+      zone(W - 8 - w, 80, w, 52, () => cardPanel(W - 8, 136, 1, 1, [[null, hand]]));
+    }
+
+    /**
+     * 牌攤開的框：每組一行標題（可以沒有）＋一排排的牌。
+     * @param x 靠左（ox 0）或靠右（ox 1）的那個邊
+     */
+    function cardPanel(x, y, ox, scale, groups) {
+      const per = Math.floor(480 / (56 * scale));
+      const cw = 56 * scale;
+      const ch = 85 * scale;
+      const list = groups.filter(([, cards]) => cards.length > 0);
+      const font = { family: "font_bold", size: 13, ox: 0, oy: 0 };
+      const w =
+        12 +
+        Math.max(
+          ...list.map(([title, cards]) =>
+            Math.max(
+              Math.min(per, cards.length) * cw,
+              title ? textWidth(title, font.family, font.size, 0) : 0,
+            ),
+          ),
+        );
+      const h = list.reduce(
+        (n, [title, cards]) => n + (title ? 20 : 0) + Math.ceil(cards.length / per) * ch,
+        10,
+      );
+      const L = x - w * ox;
+      ctx.save();
+      ctx.fillStyle = "rgba(20,22,28,.94)";
+      ctx.strokeStyle = "#8a8f9c";
+      ctx.fillRect(L, y, w, h);
+      ctx.strokeRect(L + 0.5, y + 0.5, w - 1, h - 1);
+      ctx.restore();
+      let top = y + 6;
+      for (const [title, cards] of list) {
+        if (title) {
+          text(title, L + 6, top, font);
+          top += 20;
+        }
+        cards.forEach((c, k) =>
+          smallCard(
+            c,
+            L + 6 + cw * ((k % per) + 0.5),
+            top + ch * (Math.floor(k / per) + 0.5),
+            scale,
+          ),
+        );
+        top += Math.ceil(cards.length / per) * ch;
+      }
+      return { x: L, y, w, h };
+    }
+
+    /** 牌堆裡剩的牌（點左上角的牌堆開關）。照種類、數字排，一樣的排在一起。 */
+    function drawDeckPanel(st) {
+      const rest = st.deckRest;
+      const suits = ["swd", "gun", "shi", "mov", "spe"];
+      const order = (c) => {
+        const a = half(c, 1);
+        const b = half(c, 2);
+        return a && b
+          ? suits.indexOf(a.suit) * 1000 - a.value * 100 + suits.indexOf(b.suit) * 10 - b.value
+          : 0;
+      };
+      const slots = (list) =>
+        list
+          .map((k) => replay.deck[k])
+          .sort((a, b) => order(a) - order(b))
+          .map((c) => ({ card: c, rotated: false }));
+      const { x, y, w, h } = cardPanel(8, 84, 0, 0.7, [
+        [`${rest.elsewhere > 0 ? "一定在牌堆" : "牌堆"} ${rest.sure.length} 張`, slots(rest.sure)],
+        [
+          `不確定 ${rest.maybe.length} 張（其中 ${rest.elsewhere} 張在對手手上）`,
+          slots(rest.maybe),
+        ],
+      ]);
+      // 蓋住底下那些說明框的位置
+      zone(x, y, w, h, () => {});
     }
 
     // ── 角色 ──────────────────────────────────────────────────────────────
@@ -969,6 +1069,7 @@
         frame("deck_sheet", "deck-32", 3, 54, { ox: 0, oy: 0 });
       text(st.deckLeft, 76, 65, { family: "BradleyGratis", size: 28, stroke: 3 });
       drawPhase(st);
+      drawThink(st);
       // 攻防值（擲骰時讓給骰子那塊）
       const me = st.sides[pov];
       const them = st.sides[opp];
@@ -988,6 +1089,35 @@
           text(`${dn[them.moveDir] || them.moveDir} ${them.movePower ?? ""}`, 520, 262, font);
       }
       if (st.dice) drawDice(st);
+    }
+
+    /** 這回合雙方每一手按 OK 花幾秒：我方在左、對手在右（官方沒有這塊，選了場地兩側的空處） */
+    function drawThink(st) {
+      if (!st.think) return;
+      const side = (seat, now, x, ox) => {
+        const phases = [
+          ["移動", now.move],
+          ["攻擊", now.attack],
+          ["防禦", now.defense],
+        ].filter(([, t]) => t);
+        if (phases.length === 0) return;
+        const font = { family: "font_bold", size: 13, stroke: 3, ox };
+        // 讓開對手手牌（到 y=132）與被動技能（一條 26）
+        const m = mainChara(st.sides[seat]);
+        const top = 141 + 26 * (m && Array.isArray(m.passive) ? m.passive.length : 0);
+        text("思考時間", x, top, { ...font, size: 11, color: "#ccc" });
+        phases.forEach(([label, t], i) => {
+          const sec = (t.ms / 1000).toFixed(1);
+          const said = t.timeout ? "燒線" : `${t.exact ? "" : "約 "}${sec} 秒`;
+          const slow = t.timeout || (t.exact && t.ms >= 20000);
+          text(`${label} ${said}${t.first === true ? "・先" : ""}`, x, top + 18 + i * 18, {
+            ...font,
+            color: slow ? "#ffb347" : "#fff",
+          });
+        });
+      };
+      side(pov, st.think.me, 12, 0);
+      side(opp, st.think.opponent, 748, 1);
     }
 
     function drawDice(st) {
@@ -1058,6 +1188,10 @@
       drawStates(st);
       drawCards(st);
       drawLog(replay.steps.indexOf(step));
+      if (replay.deck && st.deckRest) {
+        if (deckOpen) drawDeckPanel(st);
+        zone(DECK.x, DECK.y, DECK.w, DECK.h, () => deckOpen || captionPopup("點一下看牌堆剩的牌"));
+      }
       open = at(zones, pointer);
       if (open) {
         // 說明框裡的角色卡也會登記狀態圖示的位置，那些不算
@@ -1087,12 +1221,23 @@
       return open !== null;
     }
 
-    return { show, hover, size: { w: W, h: H } };
+    /** 點左上角的牌堆：打開剩牌；開著時點哪裡都是收起來。回傳這一下有沒有用掉。 */
+    function click(p) {
+      const onDeck = at([DECK], p) !== null;
+      if (!deckOpen && !(onDeck && replay.deck)) return false;
+      deckOpen = !deckOpen;
+      pointer = p;
+      show(shown);
+      return true;
+    }
+
+    return { show, hover, click, size: { w: W, h: H } };
   }
 
   /**
-   * 滑鼠移到角色、技能、狀態上顯示卡面與說明。一個畫布接一次；`get` 回目前的播放器
-   * （換牌譜會換一個，還沒好給 null）。
+   * 滑鼠：移到角色、技能、狀態上顯示卡面與說明，點牌堆看剩牌。一個畫布接一次；`get` 回目前的
+   * 播放器（換牌譜會換一個，還沒好給 null）。
+   * ⚠ 畫布自己還有別的點擊動作時要在這之後才接，牌堆用掉的那一下才擋得住。
    */
   function bindHover(canvas, get) {
     const cursor = canvas.style.cursor;
@@ -1100,16 +1245,21 @@
       const v = get();
       canvas.style.cursor = v && v.hover(p) ? "help" : cursor;
     };
-    canvas.addEventListener("pointermove", (e) => {
+    const where = (e) => {
       // 畫布可能照比例縮在框裡（object-fit: contain），兩邊留白要扣掉
       const r = canvas.getBoundingClientRect();
       const s = Math.min(r.width / W, r.height / H);
-      move({
+      return {
         x: (e.clientX - r.left - (r.width - W * s) / 2) / s,
         y: (e.clientY - r.top - (r.height - H * s) / 2) / s,
-      });
-    });
+      };
+    };
+    canvas.addEventListener("pointermove", (e) => move(where(e)));
     canvas.addEventListener("pointerleave", () => move(null));
+    canvas.addEventListener("click", (e) => {
+      const v = get();
+      if (v && v.click(where(e))) e.stopImmediatePropagation();
+    });
   }
 
   /** 把快照的貼圖清單載成圖片。`urlOf(sha)` 給圖檔網址。 */

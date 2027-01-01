@@ -13,7 +13,8 @@
  *   伺服器的 diceroll 帶每顆骰的點數與成功數，牌譜存著，托盤「戰鬥 › 戰績」有實測成功率。
  *   血量：開場 room_config 的 *_chara1_hp，之後跟 damage_*（帶剩餘血量）走；換角後不知道就不顯示擊殺率。
  * - **對手紀錄**：托盤從牌譜整理「這個名字打過幾場、幾勝幾敗、上次用哪三隻」推下來
- *   （{@link buildCardCountSetHistoryExpression}），開場時在面板底下顯示兩行。
+ *   （{@link buildCardCountSetHistoryExpression}），開場時在面板底下顯示兩行；亞城再多一行
+ *   他以前各階段按 OK 平均幾秒（玩家 2026-12-31）。
  *
  * 跟 @ulr/kifu 的 replay.ts／counter.ts 同一套語意（那邊有完整說明與測試），這裡是頁面裡的
  * 精簡版：只追「看過的 index」與「對手蓋著的公牌張數」。
@@ -34,7 +35,7 @@ import { embedJson } from "./embed.js";
 const FLAG = "__ulrCardCount";
 
 /** 腳本版本。**改動注入腳本裡任何一行就 +1**。 */
-export const CARD_COUNT_SCRIPT_VERSION = 3;
+export const CARD_COUNT_SCRIPT_VERSION = 4;
 
 /** 一張公牌：`[上半種類, 數字, 下半種類, 數字]`（同 @ulr/kifu 的 PublicCard）。 */
 export type CardCountCard = readonly [string, number, string, number];
@@ -46,6 +47,13 @@ export interface CardCountOpponent {
   draw: number;
   /** 上一場對手的角色卡 id（頁面自己查名字） */
   lastCharas: number[];
+  /** 他以前在亞城按 OK 平均幾毫秒、燒線幾次；沒有亞城紀錄的省略 */
+  think?: {
+    move: number | null;
+    attack: number | null;
+    defense: number | null;
+    timeouts: number;
+  };
 }
 
 export interface CardCountPatchOptions {
@@ -346,7 +354,10 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
     } else if (P.grid) P.grid.root.setVisible(false);
     var top = full && gridH ? 22 + gridH + 6 : 118;
     P.dice.forEach(function (t, i) { if (t.setY) t.setY(top + i * 18); });
-    P.hist.forEach(function (t, i) { if (t.setY) t.setY(top + 60 + i * 16); });
+    // 整張牌模式有四排，再往下會壓到血量：對手紀錄緊接在牌下面，擲骰時讓給骰率
+    var tight = !!(full && gridH);
+    P.hist.forEach(function (t, i) { if (t.setY) t.setY(top + (tight ? 0 : 60) + i * 16); });
+    if (tight && roll) h = null;
     if (P.zone) { try { var zh = full && gridH ? 22 + gridH : 112; P.zone.setSize(190, zh); P.zone.input.hitArea.setTo(0, 0, 190, zh); } catch (e) {} }
     if (roll) {
       P.dice[0].setText("ATK " + M.atk + " vs DEF " + M.def);
@@ -359,6 +370,14 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
       P.hist[0].setText("vs " + M.opp + "  " + h.win + "W " + h.lose + "L" + (h.draw ? " " + h.draw + "D" : ""));
       P.hist[1].setText(h.lastCharas && h.lastCharas.length ? "Last: " + charaNames(h.lastCharas) : "");
     } else { P.hist[0].setText(""); P.hist[1].setText(""); }
+    P.hist[2].setText(h && h.think && M.ranked ? thinkLine(h.think) : "");
+  }
+  /** 他以前按 OK 平均幾秒（沒有的階段不寫） */
+  function thinkLine(t) {
+    var out = [["Move", t.move], ["ATK", t.attack], ["DEF", t.defense]].filter(function (x) { return typeof x[1] === "number"; })
+      .map(function (x) { return x[0] + " " + (x[1] / 1000).toFixed(1) + "s"; });
+    if (t.timeouts > 0) out.push("Timeout " + t.timeouts);
+    return out.length ? "Avg " + out.join("  ") : "";
   }
 
   /**
@@ -387,11 +406,11 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
         root.add(t);
         rows.push(t);
       });
-      // 骰率三行、對手紀錄兩行，接在五種下面（對手名字可能是中文，那兩行用官方的一般字型）
+      // 骰率三行、對手紀錄三行，接在五種下面（對手名字可能是中文，那兩行用官方的一般字型）
       var line = function (y, f) { var t = m.add.text(0, y, "", f).setStroke("black", 3).setOrigin(0, 0); root.add(t); return t; };
       var small = { fontFamily: "font_light", fontSize: 13, resolution: 2 };
       var dice = [line(118, font), line(136, font), line(154, font)];
-      var hist = [line(178, small), line(194, small)];
+      var hist = [line(178, small), line(194, small), line(210, small)];
       var P = { root: root, head: head, rows: rows, icons: icons, dice: dice, hist: hist, scene: m, last: null, grid: null, zone: null };
       // 點面板切換「五種統計」與「整張牌」，記在這台電腦（localStorage）
       if (typeof m.add.zone === "function") {
@@ -573,6 +592,7 @@ export function buildCardCountPatchScript(options: CardCountPatchOptions): strin
     var stage = typeof rc.stage === "string" ? rc.stage : null;
     var side = m.player_side === "A" || m.player_side === "B" ? m.player_side : null;
     st.match = newMatch(stage, how !== "init");
+    st.match.ranked = rc.rule === "ranked";
     st.side = side;
     // 開場血量（room_config 的 *_chara1_hp）與對手名字
     try {

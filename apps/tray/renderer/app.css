@@ -1083,6 +1083,35 @@ footer .cell.grow {
 .kifu-list td:last-child {
   text-align: right;
 }
+/* 一場一格：左邊模式與時間、中間雙方角色、右邊按鈕直的疊。視窗最窄 760，扣掉側欄只剩五百多 */
+.kifu-games td {
+  padding: 8px 8px;
+  vertical-align: top;
+  border-top: 1px solid var(--rule);
+}
+.kifu-games tr:first-child td {
+  border-top: none;
+}
+.kifu-games td.kifu-teams {
+  width: 100%;
+  white-space: normal;
+}
+.kifu-games .keep {
+  white-space: nowrap;
+}
+.kifu-games .keep + .keep {
+  margin-left: 0.6em;
+}
+.kifu-games .kifu-teams wbr + .keep {
+  margin-left: 0;
+}
+.kifu-acts {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: center;
+}
 .kifu-list input[type="checkbox"] {
   accent-color: var(--red);
 }

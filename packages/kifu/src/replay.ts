@@ -33,6 +33,8 @@
  */
 
 import type { KifuEvent, KifuMeta } from "@ulr/cdp-adapter";
+import { isPvpRule } from "./format.js";
+import { kifuThinkTimes, type KifuThink } from "./think-time.js";
 
 export type Seat = "A" | "B";
 
@@ -129,7 +131,23 @@ export interface ReplayState {
   /** 最近一次攻擊結算：攻擊方與攻擊力（0＝攻擊取消） */
   atkValue: { side: Seat; value: number } | null;
   result: unknown;
+  /** 這回合到目前為止，雙方每一手按 OK 花多久。對手不是真人的（任務、渦）是 null */
+  think: TurnThink | null;
+  /** 牌堆裡剩哪些牌（`hindsight.ts` 打完之後才推得出來；沒推的、推不出來的是 null） */
+  deckRest: DeckRest | null;
 }
+
+/** 牌堆剩牌，元素是公牌的 index。 */
+export interface DeckRest {
+  /** 一定還在牌堆裡 */
+  sure: number[];
+  /** 在牌堆裡，或在對手手上而且整場沒翻開過 */
+  maybe: number[];
+  /** `maybe` 裡有幾張不在牌堆 */
+  elsewhere: number;
+}
+
+export type TurnThink = Record<KifuThink["who"], Partial<Record<KifuThink["phase"], KifuThink>>>;
 
 export type StepKind =
   | "start"
@@ -167,6 +185,8 @@ export interface ReplayStep {
   text: string;
   /** 套完這則之後的盤面 */
   state: ReplayState;
+  /** 動的是第幾張牌（出牌、收回、轉牌才有） */
+  slot?: number;
 }
 
 export interface Replay {
@@ -178,6 +198,12 @@ export interface Replay {
   unknown: string[];
   /** 這場看過的所有行動卡（記牌拿來比對公牌表） */
   observed: KifuCard[];
+  /** 對手手牌的索引 → 後來亮出來的牌面（翻開、被破壞、被我搶走） */
+  revealed: Record<number, KifuCard>;
+  /** 對手手牌的索引 → 第一次轉牌是第幾則事件、轉成什麼 */
+  turned: Record<number, { i: number; to: boolean }>;
+  /** 這個地點的整疊公牌，索引＝公牌的 index（`hindsight.ts` 放的；對不上表的沒有） */
+  deck?: KifuCard[];
 }
 
 const KIND_NAMES: Record<string, string> = {
@@ -312,11 +338,15 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     dice: null,
     atkValue: null,
     result: null,
+    think: null,
+    deckRest: null,
   };
   const steps: ReplayStep[] = [];
   const unknown = new Set<string>();
   const seen = new Set<number>();
   const observed: KifuCard[] = [];
+  const revealed: Replay["revealed"] = {};
+  const turned: Replay["turned"] = {};
   let opened = false;
   /** 上過場的角色（索引）。伺服器的 `known` 整場不變，官方是換上場時才翻開 */
   const fielded: Record<Seat, Set<number>> = { A: new Set(), B: new Set() };
@@ -327,8 +357,13 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     ...structuredClone(st),
     seenIndex: [...seen].sort((a, b) => a - b),
   });
-  const push = (i: number, kind: StepKind, side: Seat | null, text: string) => {
-    steps.push({ i, ms: st.t - t0, kind, side, text, state: snapshot() });
+  const push = (i: number, kind: StepKind, side: Seat | null, text: string, slot?: unknown) => {
+    const step: ReplayStep = { i, ms: st.t - t0, kind, side, text, state: snapshot() };
+    if (typeof slot === "number") step.slot = slot;
+    steps.push(step);
+  };
+  const reveal = (k: unknown, c: KifuCard | null) => {
+    if (typeof k === "number" && c !== null) revealed[k] = c;
   };
   const see = (c: KifuCard | null) => {
     if (c !== null && c.type === "ac" && typeof c.index === "number") {
@@ -443,6 +478,7 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
           play ? "play" : "unplay",
           s,
           `${who(s)}${play ? "出牌" : "收回"}${sl?.card ? ` ${cardLabel(sl.card)}` : ""}`,
+          a[0],
         );
         return;
       }
@@ -451,11 +487,13 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
         const s = name === "card_rotate_player" ? pov : opp;
         const sl = slotAt(st.sides[s], a[0]);
         if (sl !== null) sl.rotated = a[1] === true;
+        if (s === opp && typeof a[0] === "number") turned[a[0]] ??= { i, to: a[1] === true };
         push(
           i,
           "rotate",
           s,
           `${who(s)}轉牌${sl?.played ? "（場上）" : "（手上）"}${sl?.card ? ` → ${activeLabel(sl)}` : ""}`,
+          a[0],
         );
         return;
       }
@@ -496,6 +534,7 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
           const o = asCard(x);
           const c = asCard(o?.card);
           see(c);
+          if (s === opp) reveal(o?.cardindex, c);
           const sl = slotAt(st.sides[s], o?.cardindex);
           labels.push(cardLabel(c ?? sl?.card ?? null));
           clear(st.sides[s], o?.cardindex);
@@ -658,7 +697,10 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
         if (sl !== null && c !== null) {
           sl.card = c;
           sl.played = true;
+          // 對手抽到時就是轉過的牌，翻開才知道（之後沒轉過就沒有別的事件會說）
+          if (typeof c.rotate === "boolean") sl.rotated = c.rotate;
         }
+        if (s === opp) reveal(o?.cardindex, c);
         see(c);
         labels.push(cardLabel(c));
       }
@@ -671,6 +713,7 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
       for (const x of list) {
         const o = asCard(x);
         const c = asCard(o?.card);
+        reveal(o?.cardindex, c);
         clear(them(), o?.cardindex);
         me().cards.push({ card: c, played: false, rotated: false, src: "rob" });
         see(c);
@@ -738,10 +781,28 @@ export function buildReplay(meta: KifuMeta, events: readonly KifuEvent[]): Repla
     last.state.litPassives = structuredClone(st.litPassives);
   }
 
-  return { pov, opp, meta, steps, unknown: [...unknown].sort(), observed };
+  if (isPvpRule(meta.rule)) fillThink(steps, kifuThinkTimes(events), t0);
+  return { pov, opp, meta, steps, unknown: [...unknown].sort(), observed, revealed, turned };
 }
 
-function activeLabel(slot: HandSlot): string {
+/** 每一步補上這回合的思考時間（要看後面的事件才知道，所以最後才補）。換回合就清空。 */
+function fillThink(steps: ReplayStep[], list: readonly KifuThink[], t0: number): void {
+  let now: TurnThink = { me: {}, opponent: {} };
+  let turn: number | null = null;
+  let next = 0;
+  for (const s of steps) {
+    if (s.state.turn !== turn) now = { me: {}, opponent: {} };
+    turn = s.state.turn;
+    for (; next < list.length && list[next]!.at - t0 <= s.ms; next++) {
+      const x = list[next]!;
+      now = { ...now, [x.who]: { ...now[x.who], [x.phase]: x } };
+    }
+    s.state.think = now;
+  }
+}
+
+/** 朝上那一半的文字（`槍1`）。 */
+export function activeLabel(slot: HandSlot): string {
   const h = activeHalf(slot);
   return h === null ? cardLabel(slot.card) : `${KIND_NAMES[h.suit]}${h.value}`;
 }

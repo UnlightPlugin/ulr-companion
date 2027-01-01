@@ -70,6 +70,15 @@ body.kifu {
   font-size: 14px;
   border-bottom: 1px solid var(--rule);
 }
+.kp-teams:empty {
+  display: none;
+}
+.kp-teams {
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: pre-line;
+  border-bottom: 1px solid var(--rule);
+}
 .kp-warn:empty {
   display: none;
 }
@@ -78,6 +87,9 @@ body.kifu {
   color: var(--amber);
   font-size: 12px;
   border-bottom: 1px solid var(--rule);
+}
+.k-burn {
+  color: var(--amber);
 }
 .kp-count {
   padding: 6px 10px;
@@ -106,7 +118,7 @@ body.kifu {
   text-align: left;
 }
 .kp-log {
-  flex: 1;
+  flex: 1 0 160px;
   overflow-y: auto;
   margin: 0;
   padding: 4px 0;
@@ -119,6 +131,10 @@ body.kifu {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.kp-log li.k-think {
+  color: var(--dim);
+  cursor: default;
 }
 .kp-log li:hover {
   background: var(--panel-hi);

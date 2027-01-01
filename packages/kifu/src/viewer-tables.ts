@@ -18,6 +18,28 @@ export const VIEWER_TABLES = [
   "BattleUITexts",
 ] as const;
 
+/** 角色卡 id → 「蕾塔 R1」（當時版本的表；怪物只有名字，查不到的寫 #id，空格跳過）。 */
+export function charaLabels(
+  ids: unknown,
+  tables: Record<string, unknown>,
+  lang: string | null,
+): string[] {
+  if (!Array.isArray(ids)) return [];
+  const cards = Array.isArray(tables.CharaCards)
+    ? (tables.CharaCards as { id?: unknown; chara?: unknown; filename?: unknown }[])
+    : [];
+  const chars = (tables.Characters ?? {}) as Record<string, Record<string, unknown>>;
+  return ids
+    .filter((id): id is number => typeof id === "number")
+    .map((id) => {
+      const card = cards.find((c) => c.id === id);
+      const name = chars[String(card?.chara)]?.[`name_${lang ?? "tcn"}`];
+      if (typeof name !== "string") return `#${id}`;
+      const lv = /^cc.*_(r?)0*(\d+)$/.exec(String(card?.filename));
+      return lv === null ? name : `${name} ${lv[1] === "r" ? "R" : "L"}${lv[2]}`;
+    });
+}
+
 /**
  * 步驟文字裡的代號換成**當時版本**的名稱：技能（Feats 的 effect_image → name）、狀態
  * （State 的 *_clip 開頭「[中毒]」）、換角（第幾位 → 角色名）。表沒有的照舊顯示代號。

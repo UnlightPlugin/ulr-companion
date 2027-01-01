@@ -7,6 +7,7 @@ import {
   parseKifuText,
   type KifuTextureEntry,
 } from "../../../packages/kifu/src/format.js";
+import { applyHindsight } from "../../../packages/kifu/src/hindsight.js";
 import { mergePerspectives } from "../../../packages/kifu/src/merge.js";
 import { buildReplay } from "../../../packages/kifu/src/replay.js";
 import { localizeSteps, VIEWER_TABLES } from "../../../packages/kifu/src/viewer-tables.js";
@@ -59,6 +60,7 @@ export async function open(text: string, packBase: string | null, otherText: str
       }
     }
   }
+  applyHindsight(replay);
   const tables: Record<string, unknown> = {};
   const textures: Record<string, unknown> = {};
   const fonts: Record<string, string> = {};

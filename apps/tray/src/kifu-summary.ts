@@ -4,13 +4,20 @@
  */
 
 import {
+  charaLabels,
+  isPvpRule,
+  kifuCost,
   kifuDuration,
+  kifuThinkTimes,
   kifuUploadIssue,
   PUBLIC_DECKS,
+  summarizeThink,
   type KifuDuration,
   type KifuRecord,
+  type KifuThinkSummary,
   type KifuUploadIssue,
 } from "@ulr/kifu";
+import type { CardCountOpponent } from "@ulr/cdp-adapter";
 
 export interface KifuListItem {
   file: string;
@@ -18,6 +25,8 @@ export interface KifuListItem {
   /** 這場打了多久；開場沒錄到的是 null */
   duration: KifuDuration | null;
   rule: string | null;
+  /** 亞城打幾 C（其他模式 null） */
+  cost: number | null;
   stage: string | null;
   stageName: string | null;
   side: string | null;
@@ -40,6 +49,13 @@ export interface KifuListItem {
   opponentCharas: number[];
   /** 自己的角色卡 id */
   myCharas: number[];
+  /** 雙方出戰的角色，給人看的（「蕾塔 R1」） */
+  myTeam: string[];
+  opponentTeam: string[];
+  /** 燒線（時間到都沒按 OK）幾次；對手不是真人的是 null */
+  burns: { me: number; opponent: number } | null;
+  /** 對手按 OK 平均花多久；對手不是真人的是 null */
+  opponentThink: KifuThinkSummary | null;
   /**
    * 這一場的骰子實測（驗證骰率模型用，玩家 2026-11-08）：擲了幾顆、成功幾顆、
    * 「傷害＝攻擊成功數−防禦成功數」對得上幾次／比過幾次。
@@ -75,7 +91,13 @@ export interface KifuDice {
   opDefSuc: number;
 }
 
-export function summarize(file: string, rec: KifuRecord, bytes: number): KifuListItem {
+/** @param tables 那一場當時的 `CharaCards`、`Characters`（角色名稱用） */
+export function summarize(
+  file: string,
+  rec: KifuRecord,
+  bytes: number,
+  tables: Record<string, unknown> = {},
+): KifuListItem {
   const meta = rec.start?.meta ?? null;
   const side = meta?.side ?? null;
   const oppSide = side === "A" ? "B" : side === "B" ? "A" : null;
@@ -176,6 +198,8 @@ export function summarize(file: string, rec: KifuRecord, bytes: number): KifuLis
       pending = null;
     }
   }
+  const thinks = isPvpRule(meta?.rule ?? null) ? kifuThinkTimes(rec.events) : null;
+  const opponentThink = thinks === null ? null : summarizeThink(thinks, "opponent");
   const ids = (v: unknown): number[] =>
     Array.isArray(v) ? v.filter((x): x is number => typeof x === "number") : [];
   const own = meta?.ownDeck as { chara_card_id?: unknown } | null | undefined;
@@ -184,6 +208,7 @@ export function summarize(file: string, rec: KifuRecord, bytes: number): KifuLis
     startedAt: rec.start?.startedAt ?? 0,
     duration: kifuDuration(rec),
     rule: meta?.rule ?? null,
+    cost: meta === null ? null : kifuCost(meta),
     stage: meta?.stage ?? null,
     stageName: meta?.stage ? (PUBLIC_DECKS[meta.stage]?.name ?? null) : null,
     side,
@@ -197,7 +222,49 @@ export function summarize(file: string, rec: KifuRecord, bytes: number): KifuLis
     bytes,
     opponentCharas: ids(meta?.opponentCharaIds),
     myCharas: ids(own?.chara_card_id),
+    myTeam: charaLabels(own?.chara_card_id, tables, meta?.lang ?? null),
+    opponentTeam: charaLabels(meta?.opponentCharaIds, tables, meta?.lang ?? null),
+    burns:
+      thinks === null || opponentThink === null
+        ? null
+        : { me: summarizeThink(thinks, "me").timeouts, opponent: opponentThink.timeouts },
+    opponentThink,
     dice,
     uploadIssue: kifuUploadIssue(rec),
   };
+}
+
+/**
+ * 對手紀錄：名字 → 幾勝幾敗、上一場用的角色卡、亞城按 OK 平均幾秒（記牌面板開場時顯示）。
+ * 只算打完的對戰（有結果的）；任務、渦的對手是 NPC，不算。
+ */
+export function opponentHistory(items: readonly KifuListItem[]): Record<string, CardCountOpponent> {
+  const out: Record<string, CardCountOpponent> = {};
+  const thinks = new Map<string, KifuThinkSummary[]>();
+  const sorted = [...items].sort((a, b) => a.startedAt - b.startedAt);
+  for (const k of sorted) {
+    if (k.opponent === null || k.result === null) continue;
+    if (k.rule !== null && !isPvpRule(k.rule)) continue;
+    const o = (out[k.opponent] ??= { win: 0, lose: 0, draw: 0, lastCharas: [] });
+    if (k.result === "win") o.win++;
+    else if (k.result === "lose") o.lose++;
+    else o.draw++;
+    if (k.opponentCharas.length > 0) o.lastCharas = k.opponentCharas;
+    if (k.rule === "ranked" && k.opponentThink !== null)
+      thinks.set(k.opponent, [...(thinks.get(k.opponent) ?? []), k.opponentThink]);
+  }
+  for (const [name, list] of thinks) {
+    const average = (phase: "move" | "attack" | "defense"): number | null => {
+      const n = list.reduce((sum, t) => sum + t[phase].n, 0);
+      const ms = list.reduce((sum, t) => sum + (t[phase].ms ?? 0) * t[phase].n, 0);
+      return n === 0 ? null : Math.round(ms / n);
+    };
+    out[name]!.think = {
+      move: average("move"),
+      attack: average("attack"),
+      defense: average("defense"),
+      timeouts: list.reduce((sum, t) => sum + t.timeouts, 0),
+    };
+  }
+  return out;
 }

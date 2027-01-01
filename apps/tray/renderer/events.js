@@ -27,6 +27,7 @@ $("content").addEventListener("change", (e) => {
   }
   if (t.id === "kifuUpOn")
     return void window.ulr.kifu.upload.enable(t.checked).then(kifuUploadDone);
+  if (t.id === "kifuArtOn") return void window.ulr.kifu.art.enable(t.checked).then(kifuArtDone);
   if (t.dataset.kifupick !== undefined) {
     if (t.checked) kifuPicked.add(t.dataset.kifupick);
     else kifuPicked.delete(t.dataset.kifupick);
@@ -345,6 +346,13 @@ $("content").addEventListener("click", (e) => {
     });
   }
   if (btn.dataset.kifukind !== undefined) return void setKifuKind(btn.dataset.kifukind || null);
+  // 素材碼（站方授權的才有）也貼這一格：不另外擺一格給用不到的人看
+  if (btn.id === "kifuTokenSave" && kifuTokenDraft.trim().startsWith("ula_"))
+    return void window.ulr.kifu.art.token(kifuTokenDraft).then((s) => {
+      if (!s.error) kifuTokenDraft = "";
+      kifuUpError = s.error ?? null;
+      kifuArtDone({ ...s, error: undefined });
+    });
   if (btn.id === "kifuTokenSave")
     return void window.ulr.kifu.upload.token(kifuTokenDraft).then((s) => {
       if (!s.error) kifuTokenDraft = "";
@@ -354,6 +362,9 @@ $("content").addEventListener("click", (e) => {
     return void window.ulr.kifu.upload.token(null).then(kifuUploadDone);
   if (btn.id === "kifuUpResume") return void window.ulr.kifu.upload.resume().then(kifuUploadDone);
   if (btn.id === "kifuUpCancel") return void window.ulr.kifu.upload.cancel().then(kifuUploadDone);
+  if (btn.id === "kifuArtTokenClear") return void window.ulr.kifu.art.token(null).then(kifuArtDone);
+  if (btn.id === "kifuArtRun") return void window.ulr.kifu.art.run().then(kifuArtDone);
+  if (btn.id === "kifuArtCancel") return void window.ulr.kifu.art.cancel().then(kifuArtDone);
   if (btn.id === "kifuPickAll") {
     const can = (kifuItems ?? []).filter(kifuCanUpload).map((k) => k.file);
     const all = kifuPickedNow().length === can.length;

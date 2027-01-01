@@ -38,6 +38,7 @@ import {
   screen,
   shell,
   Tray,
+  utilityProcess,
 } from "electron";
 import type { EngineStatus } from "@ulr/arbiter-engine";
 import { ArbiterEngine } from "@ulr/arbiter-engine";
@@ -56,7 +57,7 @@ import {
   SELECTABLE_STAGES,
 } from "@ulr/cdp-adapter";
 import type { HiddenStageStatus } from "@ulr/cdp-adapter";
-import { ensureCardArtDir } from "./card-art.js";
+import { ensureCardArtDir, scanCardArtDir } from "./card-art.js";
 import { trayIconPng } from "./icon.js";
 import type { IconState } from "./icon.js";
 import { launchAtLoginEnabled, launchInstance, setLaunchAtLogin } from "./launch.js";
@@ -67,6 +68,10 @@ import {
   registerKifuPage,
   startOpponentHistory,
 } from "./kifu-runtime.js";
+import type { ArtChildJob } from "./kifu-art-child.js";
+import { openArtEncoder } from "./kifu-art-encode.js";
+import { KifuArtContributor, registerKifuArtPage } from "./kifu-art-page.js";
+import { shrinkArtPack } from "./kifu-art-shrink.js";
 import { KifuUploader } from "./kifu-upload.js";
 import {
   KifuUploadSettings,
@@ -221,6 +226,7 @@ let engine: ArbiterEngine | null = null;
 let updater: AutoUpdater | null = null;
 /** 牌譜上傳到 UL.GG。臨時配置沒有（它不錄牌譜，也沒有自己的設定）。 */
 let kifuUpload: KifuUpload | null = null;
+let kifuArt: KifuArtContributor | null = null;
 let latest: EngineStatus | null = null;
 /** 桌面版遊戲視窗標題列上的重新整理鈕（見 title-button.ts）。app ready 之後才建。 */
 let titleButton: TitleButton | null = null;
@@ -790,6 +796,38 @@ function openKifuUpload(): KifuUpload {
   return { settings, uploader };
 }
 
+/** 素材貢獻。整理那一包可能要一分鐘，開另一個行程做。 */
+function openKifuArt(settings: KifuUploadSettings): KifuArtContributor {
+  const dir = join(app.getPath("userData"), "ulgg-art-pack");
+  const collect = (): Promise<void> =>
+    new Promise((resolve, reject) => {
+      // 現在裝著的自訂卡面不能交出去；當下重讀，不靠畫面那份
+      const { files } = scanCardArtDir(CARD_ART_DIR, cardNames);
+      const job: ArtChildJob = {
+        root: KIFU_ROOT,
+        out: dir,
+        skipCards: files.map((f) => f.frame).filter((f) => f !== null),
+      };
+      const child = utilityProcess.fork(join(__dirname, "kifu-art-child.cjs"), [
+        JSON.stringify(job),
+      ]);
+      child.once("exit", (code) =>
+        code === 0 ? resolve() : reject(new Error(`整理素材的行程結束碼 ${code}`)),
+      );
+    });
+  const build = async (): Promise<void> => {
+    await collect();
+    const encoder = openArtEncoder();
+    try {
+      const n = await shrinkArtPack(dir, join(KIFU_ROOT, "ulgg-art-small"), encoder.encode);
+      if (n > 0) log(`· UL.GG 素材：${n} 張圖超過 1 MB，壓小了再送（尺寸不變）`);
+    } finally {
+      encoder.close();
+    }
+  };
+  return new KifuArtContributor({ settings, dir, build, log: (line) => log(line) });
+}
+
 // 自訂 COST（載入規則、推給引擎、編輯器）→ cost-rule-runtime.ts（2026-10-18 搬出去）
 
 /** 改配置的連線設定。**埠變了要重開實例才會生效** —— 引擎綁在啟動時的埠上。 */
@@ -805,7 +843,10 @@ app.whenReady().then(() => {
   markUsed(profile.id);
 
   // 要等 ready 之後：safeStorage 在那之前不能用
-  if (!ephemeral) kifuUpload = openKifuUpload();
+  if (!ephemeral) {
+    kifuUpload = openKifuUpload();
+    kifuArt = openKifuArt(kifuUpload.settings);
+  }
 
   engine = new ArbiterEngine({
     // 不給埠 = 只讀這個目錄的 DevToolsActivePort（標準作業流程是 `=0`）。目錄跟著
@@ -843,7 +884,10 @@ app.whenReady().then(() => {
     onPageReload: () => onDeckPageReload(),
     // 牌譜：冒煙測試（ephemeral）不落地
     ...(ephemeral ? {} : { kifuStore: kifuStore() }),
-    onKifuSaved: (saved) => onKifuSaved(kifuUpload, saved),
+    onKifuSaved: (saved) => {
+      onKifuSaved(kifuUpload, saved);
+      kifuArt?.onSaved();
+    },
   });
 
   // ⚠ 要在 engine 建好之後 —— loadCostRule 會呼叫 engine.setCostOverrides()。
@@ -1132,6 +1176,7 @@ app.whenReady().then(() => {
     kifuUpload,
   );
   registerKifuUploadPage(ipcMain, trayCtx, kifuUpload, () => kifuStore().listFiles());
+  registerKifuArtPage(ipcMain, kifuArt, kifuUpload?.settings ?? null);
   kifuUpload?.uploader.start();
   registerDietPage(ipcMain, trayCtx);
   registerBonusPage(ipcMain, trayCtx);

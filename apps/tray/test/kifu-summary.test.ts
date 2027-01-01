@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KifuEvent, KifuMeta } from "@ulr/cdp-adapter";
 import type { KifuRecord } from "@ulr/kifu";
-import { summarize } from "../src/kifu-summary.js";
+import { opponentHistory, summarize } from "../src/kifu-summary.js";
 
 function record(side: "A" | "B", events: [string, unknown[]][]): KifuRecord {
   const meta = { side, rule: "ranked", stage: "003", players: {} } as unknown as KifuMeta;
@@ -30,6 +30,41 @@ it("清單上的用時：從開場到分出勝負", () => {
     ["turn_end", [2]],
   ]);
   expect(summarize("f", rec, 0).duration).toEqual({ ms: 1, complete: true });
+});
+
+it("對手紀錄：亞城的平均思考時間照次數加權；迪城的不算進去", () => {
+  const base = summarize("f", record("A", []), 0);
+  const phase = (n: number, ms: number | null) => ({ n, ms, guessed: 0 });
+  const game = (rule: string, move: [number, number | null], timeouts: number, at: number) => ({
+    ...base,
+    rule,
+    startedAt: at,
+    opponent: "阿明",
+    result: "win",
+    opponentThink: {
+      move: phase(...move),
+      attack: phase(0, null),
+      defense: phase(1, 2000),
+      maxMs: null,
+      timeouts,
+      first: 0,
+    },
+  });
+  const h = opponentHistory([
+    game("ranked", [1, 10_000], 1, 1),
+    game("ranked", [3, 2_000], 0, 2),
+    game("duel", [9, 30_000], 5, 3),
+  ]);
+  expect(h).toEqual({
+    阿明: {
+      win: 3,
+      lose: 0,
+      draw: 0,
+      lastCharas: [],
+      think: { move: 4000, attack: null, defense: 2000, timeouts: 1 },
+    },
+  });
+  expect(opponentHistory([game("duel", [9, 1], 0, 1)])["阿明"]!.think).toBeUndefined();
 });
 
 describe("summarize 的骰子", () => {

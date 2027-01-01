@@ -139,6 +139,17 @@ describe("美術包", () => {
     expect(blobs).toEqual(["RIFF官方"]);
   });
 
+  it("dropVariants：同一張卡存到兩種圖的整張不收，圖也不寫出去", () => {
+    const { store, out, match, read } = setup();
+    match({ CharaCardImages: { cc001_01: "官方", cc002_01: "二" } });
+    match({ CharaCardImages: { cc001_01: "以前換過的圖" } });
+    const r = writeKifuArtPack(store, out, { dropVariants: true });
+    expect(read().frame("CharaCardImages", "cc001_01")).toBeNull();
+    expect(read().frame("CharaCardImages", "cc002_01")).toBe("二");
+    expect(readdirSync(join(out, "blobs"))).toHaveLength(1);
+    expect(r.tableShas).toEqual([sha256Hex(CARDS)]);
+  });
+
   it("遊戲版本分開、新的在前；壞掉的圖用別場存的同一張", () => {
     const { store, out, match, read } = setup();
     match({ bg007: { __BASE: "舊場景" } }, "main.old.js");
