@@ -66,13 +66,13 @@ export interface SignedRelease {
 // Release notes 有寫。詳見 docs/release.md §2。
 export const CURRENT_RELEASE: SignedRelease | null = {
   manifest: {
-    version: "2.7.0",
-    url: "https://github.com/UnlightPlugin/ulr-companion/releases/download/v2.7.0/ULR-Companion-2.7.0-win.zip",
-    sha256: "bacf0a811da242a51fe774109432e1d371f3698fe71c0cb709b0d42450ff78b6",
-    notes: "牌譜重播看得到 COST、思考時間、對手的牌與剩牌",
+    version: "2.7.1",
+    url: "https://github.com/UnlightPlugin/ulr-companion/releases/download/v2.7.1/ULR-Companion-2.7.1-win.zip",
+    sha256: "de64d82965d63a6345a7ab9e193ec057c5782f3ccc1670cde19a6a2c36082f4e",
+    notes: "牌譜播放時倒數線跟著跑；想很久、燒線有特效",
   },
   signature:
-    "w7A+ja18ddpRzLVvvx7PyEEDp2o/UHrRpVd3XZ1C/jwjisVGHngtgfzyIpFTlCcrslAvx5yorpdB/ETHFitDAA==",
+    "oAGpyEECQe3/7ATcfLwrapt7rV8eqp/fdEOEg0oqD5GPCsCP2UDVeWdoIE8aHGE/tC/oO4w7BXtZpUdi+nmlCQ==",
 };
 
 // 發版時把上面那行換成 `npm run release:sign` 印出來的那一段（形狀如下，
